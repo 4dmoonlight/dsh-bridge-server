@@ -1,0 +1,19 @@
+{
+  "name": "@dsh-bridge/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency hub server for dsh-bridge",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "mobileFrp": {
+    "version": "0.72.0",
+    "linux_amd64": "daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804",
+    "linux_arm64": "02180b857480302fd934e9ddbd50fe2f73229f99062f88756abc6de9df5e95cf"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  }
+}
