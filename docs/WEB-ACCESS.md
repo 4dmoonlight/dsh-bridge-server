@@ -1,0 +1,193 @@
+# Open remote DSH Web with Google
+
+1. Install the plugin built for your Hub on both Macs. Open **跨设备 → 使用 Google 登录** and choose the same Google account.
+2. Click **打开 Web** next to an online Mac. Each plugin keeps its private key on that Mac. The trusted Hub introduces same-account device fingerprints; both ends pin the first fingerprint and require mutual TLS before opening native DSH.
+3. Online Macs receive a macOS notification when another device enrolls. The device list also marks new enrollments for 24 hours. Choose **撤销设备** to invalidate that device’s Web credential across the account and close its active connections. Rejoining requires a fresh Google login.
+
+### Automatic FRP
+
+With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment, both plugins start outbound frpc clients. The target registers a private STCP service and the viewer opens a loopback visitor. Both obtain scoped credentials through the authenticated Hub. Each Mac needs only the deployment plugin and a Google login. On a clean Mac the plugin downloads the pinned macOS frpc release and verifies its SHA-256. The encrypted Hub carrier remains available during download or an FRP outage.
+
+### Connection configuration sync
+
+Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. At sign-in, startup and each 25-second presence update the plugin fetches its same-account device directory and connection preference. Opening the panel also refreshes these values. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
+
+The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. Automatic routing first tries a system VPN profile selected on the viewing Mac, then STCP when available with encrypted Hub fallback. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
+
+## Private VPN LAN access
+
+On the viewing Mac, connect a split-tunnel VPN in macOS. In **跨设备 → 管理 VPN 配置**, select the connected service and enter the target Mac’s private IPv4 or IPv6 ULA address beside its paired device name. Save the profile and select it in the device row. Open **打开 Web** and check **当前线路** for the carrier in use. The local selection also works with an older Hub that supports paired Mac access and has no account route preference.
+
+Select **允许其他应用使用系统 VPN 的内网分流路由** if the system service supplies private subnet routes for all apps. This per-profile option permits RFC 1918 and IPv6 ULA routes on the selected tunnel. Both Internet defaults and public prefixes still use the existing network. With the option cleared, the viewer also checks that ordinary app traffic to private destinations stays outside the tunnel.
+
+Only the direct data socket binds to the VPN interface. The plugin checks the routing table before connecting so ordinary applications can keep using Ethernet or Wi-Fi. If the service is unavailable, the address is unreachable or the routing check fails, the viewer tries FRP or encrypted Hub and shows the fallback reason. A named service follows its macOS service ID across reconnects. If a provider exposes only a numbered interface, confirm that interface after reconnecting. **仅使用加密 Hub 中继** takes precedence over the saved profile.
+
+A profile marked **需配置系统 VPN** can be migrated in place. Select the system service and confirm the target IP before saving. Some earlier profiles stored that address only in the Lima guest. The new profile keeps the device assignment and uses the macOS VPN service.
+
+### AI-HUB mobile pairing
+
+Open **跨设备 → AI-HUB 手机配对** and choose **生成 AI-HUB 配对码**. On first use, confirm enabling phone access, then scan the code in AI-HUB. The Cross-device panel and mobile management page use the same AI-HUB invitation. The mobile plugin includes eligible routes such as LAN, manual addresses and published FRP endpoints. It can enroll Tailcat after pairing over another route. **管理线路和配对设备 → 自定义网络** opens the FRP settings. **高级设置** shows the saved manual direct address. The panel hides the image after two minutes.
+
+### Connection renewal
+
+An active paired Mac view requests renewed authorization five minutes before its 29-minute lease ends. The Hub rechecks both Google device bindings and enrolled keys. The target confirms its saved peer and an authenticated browser session with an open request, WebSocket or recent activity. A successful renewal preserves the browser origin, session cookie and encrypted carrier. After a tab closes, the viewer releases its idle listener after 60 seconds. A Hub outage permits retries only until the last confirmed expiry. Older peers and portal views retain their original expiration. The Hub logs `lease.renew` and the viewer logs `view.renewed` under the original connection ID.
+
+## Connection diagnostics
+
+The device row shows the current carrier, the last successful connection’s handshake time and its 24-character log ID. The ID is a truncated, domain-separated hash of the lease ID. It grants no access. A reopened view receives a new lease, while a carrier reconnect inside a view keeps the ID.
+
+The Hub emits one JSON object per event on stdout. The installed systemd service sends stdout to the journal, whose retention follows the server’s journald configuration. Each Mac plugin writes newline-delimited JSON to `~/.dsh/cross-device/connections.jsonl` with mode 0600. At 1 MiB it keeps the previous file as `connections.jsonl.1`. Collect both Macs’ files for a timeline across the three processes. Timestamps are UTC; elapsed times are measured locally.
+
+On the Hub, paste the log ID from the device row after `cid=` and search the intended time window:
+
+```sh
+cid=0123456789abcdef01234567
+journalctl -u dsh-bridge.service --since '24 hours ago' -o cat --grep="$cid"
+```
+
+On either Mac, use the same ID. This command also works before the first rotation:
+
+```sh
+cid=0123456789abcdef01234567
+rg --no-filename --fixed-strings "$cid" "$HOME/.dsh/cross-device" -g 'connections.jsonl*'
+```
+
+- `lease.open` and `lease.close` delimit authorization on the Hub. `hub.carrier_requested` means a standby was prepared. `route.selected` on the viewer identifies the actual path. The target records `carrier.accept` or `carrier.rejected` when it can associate a request with a lease.
+- `route.failed` records a bounded reason such as `dns`, `refused`, `timeout` or `authentication`. `frp_slow` means Hub won the race. `cooldown` means recent failures gave the Hub a head start. `endpoint.updated` confirms a verified address change.
+- `view.lease_received` measures the Hub lease request on the viewing Mac. Compare it with `route.selected` to distinguish lease setup from the carrier handshake. On the hosting Mac, `host.retry` records when the control connection will retry, and `frp.host_retry` or `frp.listener_failed` identifies a private FRP startup problem. Retry delays are in `retry_ms`.
+- For missed state changes, search the plugin file for `state.catchup` or `state.resync`. The `feed`, `cursor_seq` and `changed_rows` fields distinguish Google presence from the sync sidebar. An expired cursor or Hub restart triggers a fresh snapshot. Session lists are refreshed per changed device. Commands and terminal input are never replayed.
+- Connection diagnostics contain only event names, correlation IDs, timing, route and bounded status fields. Device keys, tokens, addresses, request URLs, session content and terminal input are excluded. Local files are bounded and best effort. Long-term storage can ingest the existing JSON stream without changing the protocol.
+
+The field selection follows the [OpenTelemetry log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) and the [OWASP guidance on log content](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+
+### AI-HUB phone diagnostics
+
+Reproduce the problem and search the Mac's log around that time. With a custom `DSH_HOME`, use its `cross-device` directory.
+
+```sh
+rg --no-filename '"event":"mobile\.' "${DSH_HOME:-$HOME/.dsh}/cross-device" -g 'connections.jsonl*'
+```
+
+After the plugin loads, `mobile.diagnostics_ready` marks the start of recording. The host records the HTTP status and elapsed time for QR requests, phone pairing and network changes with either mobile plugin. For LAN pairing, look for `mobile.qr`, followed by `mobile.lookup_ticket` and `mobile.issue_credential`. A QR response alone confirms only that the host answered the request. `mobile.frp_import` and `mobile.frp_stop` record management requests. Check the FRP panel for the resulting runtime state. Interrupted responses have `reason: "closed"`. Successful status polling is omitted.
+
+On the Cross-device panel, clicking **生成 AI-HUB 配对码** also writes `mobile.pairing_status` to the browser console when the status check returns. Its flags show whether pairing is denied and whether FRP has a configuration, is enabled, is running, or reports an address. A null flag means the provider did not supply that information.
+
+## Browser-only entry (optional)
+
+This Hub feature serves older targets with an explicit portal opt-in. The current Cross-device plugin registers for paired Mac access only.
+
+A configured Hub serves the device list at its HTTPS origin plus /remote.
+A viewing phone or computer needs only a browser. Sign into Google with the
+same account as the target, then select an online target that has explicitly
+allowed access from the server website. This opens the target’s actual DSH
+Web, not a copy of its UI. The portal switch starts off after a DSH restart.
+Turning it off disconnects active browser sessions. The original
+plugin-to-plugin mode does not require enabling the browser mode.
+
+**Trust the Hub and its HTTPS reverse proxy.** This mode terminates the Web
+session on your server, which can read the DSH content and act with DSH owner
+permissions while the portal lease is valid. The target’s native DSH cookie
+stays on the target. The browser never receives a persistent Web device token.
+
+Set BRIDGE_PORTAL_ORIGIN to the exact HTTPS origin of the existing Hub Google
+callback, without a trailing slash. Set BRIDGE_PORTAL_DATA_DOMAIN to a separate
+dedicated subdomain, such as views.example.net. Configure wildcard DNS and
+correctly validated HTTPS for *.views.example.net. Route those hosts to the
+same Hub process, preserving the original Host, and allow WebSocket upgrades.
+By default the data origin uses standard HTTPS (443). For a separate HTTPS
+listener on 8443, set BRIDGE_PORTAL_DATA_PORT=8443 and forward the complete
+Host including :8443. This setting alone only changes the public data URL.
+For direct TLS, also set BRIDGE_PORTAL_TLS_CERT_FILE and
+BRIDGE_PORTAL_TLS_KEY_FILE to absolute paths readable by the Hub service. The
+built-in listener binds IPv4 port 8443 and serves only the data origin. The
+ordinary Hub stays on loopback. Renew the trusted wildcard certificate before
+it expires; the built-in listener reads it on restart. A DNS-only listener
+publishes the origin IP and may be unreachable from networks that block 8443.
+Make the wildcard data host scope exclusive to the portal; disable response
+caching, content modification and logging of query strings, headers or bodies.
+Rate-limit new login attempts by trusted client IP at the edge. Verify TLS
+on both legs if an external edge terminates public TLS. Never cache /remote or
+data responses. The portal is off when both variables are unset. Partial or
+mismatched configuration fails startup. Do not use path-based isolation on
+the main Hub origin or reuse data hostnames across sessions. The login session
+lasts one hour; individual views follow bounded relay leases and each uses a
+different origin. The portal exposes native DSH Web and its MUX; it does not
+expose target sign-in, cross-device controls, or arbitrary custom HTTP routes.
+Use a current browser (Safari 16.4 or later); some native operations require
+[Fetch Metadata headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
+
+## Measuring the web tunnel
+
+With an updated Hub and plugins, requests in a view share a pinned TLS tunnel.
+Binary frames carry the encrypted bytes and each logical stream has its own
+HTTP/2 flow-control window. Upgrading the Hub and target enables this for the
+browser portal. For plugin-to-plugin access, upgrade the viewer plugin too.
+
+Run `node scripts/bench-web-relay.mjs` for a repeatable portal benchmark.
+It starts an isolated loopback Hub and host, launches a fresh headless Chrome
+profile per sample, and measures first contentful paint of a synthetic page
+with four blocking scripts totaling 480 KiB. It then downloads and uploads a reproducible
+1 MiB binary fixture and verifies the content in both directions.
+The navigation includes lease activation. Google login and device discovery
+precede the measurement. Defaults are three samples and 80 ms of added round-trip
+latency between the target and Hub. Set `CHROME_BIN`, `RTT_MS` or `SAMPLES` to
+change the browser executable or test conditions.
+
+## Hub setup: enable Google sign-in
+
+Each computer signs in with the same allowlisted account. Upgrade both ends of
+the device relay with the Hub. Old invitation-based Web identities can sign in
+with Google without resetting their identity or legacy sync settings.
+
+1. In [Google Auth Platform](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid),
+   configure the consent screen, add your account as a test user if the app
+   is in Testing, and create a **Web application** OAuth client. Add this exact
+   **Authorized redirect URI** (use the Hub’s real public HTTPS origin):
+   `https://hub.example.com/api/v1/web/google/callback`.
+2. Set the following environment variables **only for the Hub process**.
+   Store the client secret in a restricted file or in your service manager,
+   not in the plugin, shell history, chat, or Git:
+
+   ```dotenv
+   BRIDGE_GOOGLE_CLIENT_ID=<Web OAuth client ID>
+   BRIDGE_GOOGLE_CLIENT_SECRET=<Web OAuth client secret>
+   BRIDGE_GOOGLE_REDIRECT_URI=https://hub.example.com/api/v1/web/google/callback
+   BRIDGE_GOOGLE_ALLOWED_EMAILS=owner@example.com
+   # Optional: only if signing in from DSH itself served at a non-loopback HTTPS origin:
+   # BRIDGE_GOOGLE_RETURN_ORIGINS=https://dsh-mac.example.com,https://dsh-laptop.example.com
+   ```
+
+   If using the Linux systemd installer, keep these values in a separate
+   root-only file (for example `/etc/dsh-bridge/google.env`) and point to it
+   from a `systemctl edit dsh-bridge` drop-in with `[Service]` and
+   `EnvironmentFile=/etc/dsh-bridge/google.env`. The deploy script regenerates
+   the main environment file. Restart the Hub after configuring it. An
+   unauthenticated `GET /api/v1/web/google/status` should return `{"enabled":true}`.
+   Loopback HTTP is supported for local development. Other Hub origins must
+   use HTTPS; use the exact same root Hub URL in the plugin.
+3. On each computer, open **跨设备 → 使用 Google 登录**. Use the same Hub and
+   Google account. With local DSH at `http://127.0.0.1:<port>` or `http://localhost:<port>`,
+   no additional return origin is needed. If you are signing in from a DSH
+   page already served at HTTPS, add its exact origin to the return allowlist.
+   Finish in the browser where you started. Devices appear automatically.
+
+## Access and revocation
+
+- Mutually paired Macs on the same Google account have **DSH owner access**
+  while the target plugin is running. This includes actions DSH itself allows, such as
+  running Agent turns and using enabled terminals. It is not OS screen sharing.
+- Revoking a device from another Mac deletes its registered identity and key, denies its existing token, and terminates its inbound and outbound Web leases. The account owner can explicitly sign in again. Other DSH credentials and work already performed have their own lifecycle.
+- The first automatic key exchange trusts Google and the deployment Hub. A compromised account can enroll a new device, and a compromised Hub can introduce a new identity. Locally saved pins, including previously imported cards, cannot be silently replaced. After loss or expiry of a device key, revoke the old identity from a second Mac and sign in again to create a fresh identity and key. Keep local device keys under `~/.dsh/cross-device/` private.
+- The viewing browser uses a fresh local hostname per session to keep cookies
+  separate from its own DSH and other local services. Native DSH logins stay
+  separate. The target runs
+  its ordinary HTTP and WebSocket authentication locally; the new browser tab
+  doesn't receive the target's DSH login cookie, and cannot visit the target's
+  Cross-device settings or identity endpoints through the relay.
+- The old DSH Web invitation and direct URL APIs remain on the Hub for older
+  clients, but never grant access to this new relay. Legacy iOS/macOS session
+  sync is separate and unchanged.
+
+## Remote view status
+
+In a remote Web tab the Cross-device panel shows the route of the authenticated request stream. While visible, it refreshes every 15 seconds and after focus returns. Manage devices and connection settings from the local Mac.

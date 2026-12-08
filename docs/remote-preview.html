@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="data:,">
+  <title>DSH 远程访问 · 预览</title>
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #18252e;
+      background: #f1f4f3;
+      font-synthesis: none;
+      line-height: 1.55;
+      --muted: #52636b;
+      --line: #d7e0dd;
+      --green: #09634e;
+      --focus: #006ec2;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-inline-size: 0; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p { margin: 0; }
+    svg { display: block; flex: none; }
+    .wrap { width: min(100% - 64px, 1080px); margin-inline: auto; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+    .skip { position: absolute; inset: 8px auto auto 8px; z-index: 1; padding: .6rem 1rem; background: white; color: var(--green); }
+    .skip:not(:focus) { clip-path: inset(50%); }
+
+    .site-header { background: #f9fbfa; border-bottom: 1px solid var(--line); }
+    .header-content { min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-block: 10px; }
+    .brand { display: flex; align-items: center; gap: 11px; font-size: .95rem; font-weight: 700; }
+    .brand-mark { width: 36px; height: 36px; display: grid; place-items: center; color: #b7f3d9; background: #17342f; border-radius: 10px; }
+    .preview-badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; color: #754104; background: #fff3dc; border: 1px solid #e9d0a8; border-radius: 999px; font-size: .8rem; font-weight: 750; }
+    .preview-badge::before, .status::before, .route-label::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
+
+    .hero { padding-block: clamp(36px, 6vw, 76px) 30px; }
+    .kicker { display: flex; align-items: center; gap: 9px; color: var(--green); font-weight: 750; font-size: .78rem; letter-spacing: .13em; }
+    .kicker::before { content: ""; width: 18px; height: 2px; background: currentColor; }
+    h1 { margin-block: 8px 12px; font-size: clamp(2rem, 5.1vw, 4rem); font-weight: 780; line-height: 1.15; letter-spacing: -.035em; }
+    .hero-copy { max-width: 48ch; color: var(--muted); font-size: clamp(.95rem, 1.6vw, 1.08rem); }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+    .card, .route { border-radius: 22px; padding: clamp(22px, 4vw, 38px); }
+    .card { min-width: 0; min-height: 374px; background: white; border: 1px solid var(--line); box-shadow: 0 14px 34px #18332b0b; }
+    .view { display: flex; min-height: 296px; flex-direction: column; align-items: flex-start; }
+    .step-tag {
+      color: var(--green); background: #e6f4ee; border-radius: 6px; padding: 4px 9px;
+      font-family: ui-monospace, "PingFang SC", monospace; font-size: .77rem; font-weight: 750;
+    }
+    .view h2 { margin-block: 13px 7px; font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.25; letter-spacing: -.02em; }
+    .view-copy { color: var(--muted); }
+    .login-note { display: flex; align-items: center; gap: 10px; width: 100%; margin-block: 22px 8px; padding: 12px 14px; border-radius: 10px; background: #f1f6f4; color: #405950; font-size: .89rem; }
+    .login-note svg { color: var(--green); }
+    .actions { margin-top: auto; padding-top: 19px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+    button {
+      appearance: none; min-height: 46px; display: inline-flex; justify-content: center; align-items: center; gap: 10px;
+      padding: 9px 17px; border: 1px solid transparent; border-radius: 9px; font: inherit; font-weight: 700;
+      color: white; background: var(--green); cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #074e3f; }
+    button:disabled { color: #52635c; background: #e5ebe8; border-color: #d9e2dd; cursor: not-allowed; }
+    .secondary { color: var(--green); background: white; border-color: var(--line); }
+    .secondary:hover:not(:disabled) { background: #eaf5ef; }
+    .no-script-note { color: var(--muted); margin-top: 14px; }
+
+    .devices { width: 100%; min-inline-size: 0; margin: 16px 0 0; padding: 0; border: 0; display: grid; gap: 8px; }
+    .device {
+      width: 100%; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+      align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px;
+      cursor: pointer;
+    }
+    .device:not(.unavailable):hover, .device:has(input:checked) { background: #edf8f2; border-color: #4d8b77; }
+    .device:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .device.unavailable { background: #f6f8f7; cursor: not-allowed; }
+    .device-icon { width: 33px; height: 33px; display: grid; place-items: center; color: #286250; background: #e4f0ea; border-radius: 8px; }
+    .unavailable .device-icon { color: #52645e; background: #e9eeec; }
+    .device strong { font-size: .89rem; overflow-wrap: anywhere; }
+    .status { display: inline-flex; align-items: center; gap: 6px; color: #12624c; white-space: nowrap; font-size: .78rem; font-weight: 700; }
+    .unavailable .status { color: #53635e; }
+    .device input { width: 19px; height: 19px; margin: 0; accent-color: var(--green); }
+    .device input:focus-visible { outline-offset: 2px; }
+    .mock { width: 100%; margin-top: 18px; border-radius: 11px; border: 1px solid var(--line); overflow: hidden; }
+    .mock-bar { display: flex; align-items: center; gap: 9px; padding: 9px 13px; border-bottom: 1px solid var(--line); color: #465950; background: #eff4f1; font-size: .78rem; font-weight: 700; }
+    .mock-dots { display: flex; gap: 4px; }
+    .mock-dots span { width: 6px; height: 6px; border-radius: 50%; background: #728b81; }
+    .mock p { padding: 14px; color: var(--muted); font-size: .88rem; }
+
+    .route { position: relative; isolation: isolate; background: #142d29; color: #f4fbf8; border: 1px solid #29443e; overflow: hidden; }
+    .route::before {
+      content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse at top right, #2960527d, transparent 64%), radial-gradient(circle, #9be8cc24 1px, transparent 1.5px) top right / 18px 18px;
+      mask-image: linear-gradient(145deg, black 0%, black 30%, transparent 80%);
+    }
+    .route-label { display: inline-flex; align-items: center; gap: 8px; color: #a3e5ce; font-size: .76rem; font-weight: 750; letter-spacing: .11em; }
+    .route h2 { margin-block: 5px 21px; font-size: clamp(1.25rem, 2.4vw, 1.6rem); line-height: 1.35; }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .step {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center;
+      min-height: 61px; padding: 9px 11px; border: 1px solid #3a5750; border-radius: 10px; background: #17352f;
+    }
+    .step[aria-current="step"] { border-color: #79cca9; background: #21473d; }
+    .step-number {
+      width: 31px; height: 31px; display: grid; place-items: center; border-radius: 7px;
+      background: #2c4b43; color: #c5e3d8; font: 750 .78rem ui-monospace, monospace;
+    }
+    .step[aria-current="step"] .step-number { background: #a5e9cd; color: #16352c; }
+    .step-title { display: block; font-size: .89rem; line-height: 1.3; }
+    .step-desc, .step-state { color: #bad8cd; font-size: .76rem; }
+    .step-state { white-space: nowrap; }
+    .step[aria-current="step"] .step-state { color: #a5e9cd; font-weight: 750; }
+    .route-foot { display: flex; align-items: center; gap: 8px; margin-top: 18px; color: #c4ded4; font-size: .75rem; }
+    .route-foot svg { color: #a5e9cd; }
+    .footer { margin-top: 22px; padding-block: 14px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+    @media (max-width: 760px) {
+      .wrap { width: calc(100% - 36px); }
+      .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .hero { padding-bottom: 22px; }
+      .card { min-height: 0; }
+      .view { min-height: 0; }
+      .card, .route { border-radius: 16px; }
+    }
+    @media (max-width: 380px) {
+      .wrap { width: calc(100% - 24px); }
+      .card, .route { padding: 16px; }
+      .device { gap: 7px; padding-inline: 8px; }
+      .actions > button { width: 100%; }
+      .actions { width: 100%; }
+      .step { gap: 8px; padding-inline: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="wrap header-content">
+      <p class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5m8 0h6"/></svg></span>
+        DSH 远程访问
+      </p>
+      <span class="preview-badge">演示预览</span>
+    </div>
+  </header>
+
+  <main class="wrap" id="main" tabindex="-1">
+    <div class="hero">
+      <p class="kicker">浏览器入口</p>
+      <h1>在浏览器里打开 DSH</h1>
+      <p class="hero-copy">正式版设想：用 Google 登录，选择一台 Mac，再打开运行在那台 Mac 上的 DSH。</p>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <section class="view" id="login" aria-labelledby="login-title">
+          <span class="step-tag">01 / 03</span>
+          <h2 id="login-title" tabindex="-1">先体验登录流程</h2>
+          <p class="view-copy">点击下方按钮，直接模拟登录完成。预览不会打开 Google 登录页，也不需要输入账号。</p>
+          <p class="login-note">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 7 3v5c0 4.5-3 7.5-7 10-4-2.5-7-5.5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+            所有步骤都在本页模拟，不连接真实设备。
+          </p>
+          <div class="actions">
+            <button id="start" type="button" disabled>演示登录流程 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9m-4-4 4 4-4 4"/></svg></button>
+          </div>
+          <noscript><p class="no-script-note">此预览需要启用 JavaScript 才能演示交互。</p></noscript>
+        </section>
+
+        <section class="view" id="devices" aria-labelledby="devices-title" hidden>
+          <span class="step-tag">02 / 03</span>
+          <h2 id="devices-title" tabindex="-1">选择一台 Mac</h2>
+          <p class="view-copy" id="devices-note">这是虚构设备列表。选择标为在线的设备后，即可打开演示。</p>
+          <fieldset class="devices" aria-describedby="devices-note">
+            <legend class="sr-only">示例 Mac 设备</legend>
+            <label class="device">
+              <span class="device-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M4 13h16m-4 2h1"/></svg></span>
+              <strong id="studio-name">示例 Mac Studio</strong>
+              <span class="status" id="studio-status">模拟在线</span>
+              <input id="studio" type="radio" name="device" autocomplete="off" aria-labelledby="studio-name" aria-describedby="studio-status">
+            </label>
+            <label class="device unavailable">
+              <span class="device-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="11" rx="1.5"/><path d="m5 16-2 3h18l-2-3"/></svg></span>
+              <strong id="book-name">示例 MacBook</strong>
+              <span class="status" id="book-status">模拟离线</span>
+              <input type="radio" name="device" disabled aria-labelledby="book-name" aria-describedby="book-status">
+            </label>
+          </fieldset>
+          <div class="actions">
+            <button id="open-demo" type="button" disabled>打开 DSH 演示 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9m-4-4 4 4-4 4"/></svg></button>
+            <button id="back-login" class="secondary" type="button">返回登录步骤</button>
+          </div>
+        </section>
+
+        <section class="view" id="destination" aria-labelledby="destination-title" hidden>
+          <span class="step-tag">03 / 03</span>
+          <h2 id="destination-title" tabindex="-1">已进入 DSH 演示页</h2>
+          <p class="view-copy">你选择了 <strong id="chosen-device"></strong>。这里模拟打开后的落点，没有打开真实 DSH，也没有连接任何 Mac。</p>
+          <div class="mock">
+            <div class="mock-bar"><span class="mock-dots" aria-hidden="true"><span></span><span></span><span></span></span>DSH · 演示画面</div>
+            <p>正式版会在这里显示所选 Mac 上运行的 DSH。</p>
+          </div>
+          <div class="actions">
+            <button id="back-devices" type="button">返回设备列表</button>
+            <button id="restart" class="secondary" type="button">重新演示</button>
+          </div>
+        </section>
+      </div>
+
+      <aside class="route" aria-labelledby="route-title">
+        <p class="route-label">访问路径</p>
+        <h2 id="route-title">三步到达 DSH</h2>
+        <ol class="steps" role="list">
+          <li class="step" aria-current="step">
+            <span class="step-number" aria-hidden="true">01</span>
+            <span><strong class="step-title">登录</strong><span class="step-desc">模拟 Google 登录</span></span>
+            <span class="step-state">当前</span>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">02</span>
+            <span><strong class="step-title">选设备</strong><span class="step-desc">选择示例 Mac</span></span>
+            <span class="step-state" hidden></span>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">03</span>
+            <span><strong class="step-title">打开 DSH</strong><span class="step-desc">进入模拟页面</span></span>
+            <span class="step-state" hidden></span>
+          </li>
+        </ol>
+        <p class="route-foot"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 8h18"/></svg>全程在当前页面内演示</p>
+      </aside>
+    </div>
+
+    <footer class="footer">演示预览 · 不会登录 Google、连接 Mac 或打开真实 DSH。</footer>
+  </main>
+
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    const views = ['login', 'devices', 'destination'].map(byId);
+    const steps = [...document.querySelectorAll('.step')];
+    const studio = byId('studio');
+    const openDemo = byId('open-demo');
+
+    function showStep(index) {
+      views.forEach((view, i) => { view.hidden = i !== index; });
+      steps.forEach((step, i) => {
+        if (i === index) step.setAttribute('aria-current', 'step');
+        else step.removeAttribute('aria-current');
+        const state = step.querySelector('.step-state');
+        state.textContent = i === index ? '当前' : i < index ? '已完成' : '';
+        state.hidden = i > index;
+      });
+      views[index].querySelector('h2').focus();
+    }
+
+    function syncSelection() {
+      openDemo.disabled = !studio.checked;
+    }
+
+    function reset() {
+      studio.checked = false;
+      syncSelection();
+      showStep(0);
+    }
+
+    byId('start').addEventListener('click', () => { syncSelection(); showStep(1); });
+    studio.addEventListener('change', syncSelection);
+    openDemo.addEventListener('click', () => {
+      if (!studio.checked) return;
+      byId('chosen-device').textContent = byId('studio-name').textContent;
+      showStep(2);
+    });
+    byId('back-devices').addEventListener('click', () => showStep(1));
+    byId('back-login').addEventListener('click', reset);
+    byId('restart').addEventListener('click', reset);
+    byId('start').disabled = false;
+  </script>
+</body>
+</html>

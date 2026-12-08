@@ -1,0 +1,32 @@
+[Unit]
+Description=DSH mobile protocol relay for the selected Bridge release
+PartOf=dsh-bridge.service
+After=dsh-bridge.service network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+UMask=0077
+CacheDirectory=dsh-bridge-mobile-relay
+CacheDirectoryMode=0700
+RuntimeDirectory=dsh-bridge-mobile-relay
+RuntimeDirectoryMode=0700
+StateDirectory=dsh-bridge-mobile-relay
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/dsh-bridge-mobile-relay
+Environment=HOST=127.0.0.1 PORT=8788 PLATFORM_ENABLED=0 SELF_UPDATE=0 MIRROR_CACHE=0 BLOB_STORE=0
+Environment=PLATFORM_DB_PATH=/var/lib/dsh-bridge-mobile-relay/console.db
+EnvironmentFile=/etc/dsh-bridge-mobile-relay/registration.env
+ExecStart=/usr/bin/python3 -Es /usr/local/lib/dsh-bridge-mobile-relay/run-mobile-relay.py
+Restart=on-failure
+RestartSec=5
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/dsh-bridge -/var/lib/dsh-bridge -/etc/dsh-bridge-frp
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=dsh-bridge.service

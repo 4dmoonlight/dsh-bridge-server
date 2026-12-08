@@ -1,0 +1,224 @@
+name: Release hub server
+
+on:
+  push:
+    tags: ['hub-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mobile:
+    if: ${{ !github.event.deleted }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Test upstream and package the static Linux relay
+        working-directory: vendor/dsh-mobile-server
+        env:
+          ARCH: ${{ matrix.arch }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/mobile-target
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          target="$ARCH-unknown-linux-musl"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add --toolchain stable "$target"
+          export "CARGO_TARGET_${ARCH^^}_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
+          export "CC_${ARCH}_unknown_linux_musl=musl-gcc"
+          npm ci --ignore-scripts --no-audit --no-fund
+          for crate in relay-core relay; do
+            cargo +stable test --locked --release --target "$target" --manifest-path "server/$crate/rust/Cargo.toml"
+          done
+          cargo +stable build --locked --release --target "$target" --manifest-path server/relay/rust/Cargo.toml
+          binary="$CARGO_TARGET_DIR/$target/release/dsh-relay"
+          strip "$binary"
+          file "$binary" | grep -F 'statically linked'
+          "$binary" --version
+          for suite in e2e e2e-stream e2e-mirror; do
+            node "server/relay/rust/scripts/$suite.cjs" "$binary"
+          done
+          tar -czf "$RUNNER_TEMP/dsh-mobile-relay-linux-$ARCH.tar.gz" -C "$(dirname "$binary")" dsh-relay -C "$PWD" LICENSE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mobile-${{ matrix.arch }}
+          path: ${{ runner.temp }}/dsh-mobile-relay-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    needs: mobile
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      commit: ${{ steps.ref.outputs.commit }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          fetch-depth: 0 # Fetch tag objects and the full history of origin/main.
+          persist-credentials: false
+      - name: Validate pushed tag against main
+        id: ref
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          if [[ $GITHUB_REF != refs/tags/* || ! $tag =~ ^hub-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]; then
+            echo 'Expected a stable hub-vX.Y.Z tag' >&2
+            exit 1
+          fi
+          commit=$(git rev-parse --verify "${GITHUB_REF}^{commit}")
+          event_commit=$(git rev-parse --verify "${GITHUB_SHA}^{commit}")
+          if [[ $commit != "$event_commit" || $commit != "$(git rev-parse HEAD)" ]]; then
+            echo 'Pushed tag, event SHA, and checkout must resolve to the same commit' >&2
+            exit 1
+          fi
+          # The repository should protect main and restrict hub-v* tags to trusted
+          # maintainers: GitHub loads a tag-push workflow from the tagged commit.
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo 'Tagged commit is not on the fetched origin/main history' >&2
+            exit 1
+          fi
+          printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Test hub on production Node 22
+        run: |
+          npm --prefix apps/server test
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Test hub on Node 24
+        run: |
+          npm --prefix apps/server test
+      - name: Test the hub release updater
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: mobile-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/dsh-hub-release/
+      - name: Build exact tested commit
+        id: build
+        env:
+          RELEASE_TAG: ${{ steps.ref.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.ref.outputs.commit }}
+        run: |
+          out="$RUNNER_TEMP/dsh-hub-release"
+          bash scripts/build-server-release.sh "$RELEASE_TAG" "$RELEASE_COMMIT" "$out" "$GITHUB_REPOSITORY"
+          digest=$(sha256sum "$out/dsh-hub-$RELEASE_TAG.tar.gz")
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dsh-hub-release
+          path: ${{ runner.temp }}/dsh-hub-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: check
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dsh-hub-release
+          path: ${{ runner.temp }}/dsh-hub-release/
+      - name: Verify assets and publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.check.outputs.commit }}
+          RELEASE_SHA256: ${{ needs.check.outputs.sha256 }}
+        run: |
+          [[ $RELEASE_TAG =~ ^hub-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
+          [[ $RELEASE_COMMIT =~ ^[0-9a-f]{40}$ && $RELEASE_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/dsh-hub-release"
+          archive="dsh-hub-$RELEASE_TAG.tar.gz"
+          checksums="dsh-hub-$RELEASE_TAG.sha256"
+          printf '%s  %s\n' "$RELEASE_SHA256" "$archive" | cmp - "$checksums"
+          sha256sum --check --strict "$checksums"
+          mobile_assets=()
+          for arch in x86_64 aarch64; do
+            asset="dsh-mobile-relay-linux-$arch.tar.gz"
+            digest=$(tar -xzOf "$archive" apps/server/package.json | jq -er --arg arch "$arch" '.mobileRelay.sha256[$arch]')
+            printf '%s  %s\n' "$digest" "$asset" | sha256sum --check --strict
+            mobile_assets+=("$asset")
+          done
+
+          # ls-remote exposes the peeled commit for annotated tags and the
+          # direct object for lightweight tags. Fail if the tag moved/disappeared.
+          ref="refs/tags/$RELEASE_TAG"
+          refs=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}")
+          current_commit=$(awk -v ref="$ref" '$2 == ref {tag = $1} $2 == ref "^{}" {peeled = $1} END {print (peeled == "" ? tag : peeled)}' <<< "$refs")
+          if [[ $current_commit != "$RELEASE_COMMIT" ]]; then
+            echo 'Remote tag no longer points at the tested commit' >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$archive" "$checksums" "${mobile_assets[@]}" \
+            --verify-tag --target "$RELEASE_COMMIT" --title "$RELEASE_TAG" --latest=false \
+            --notes "Hub server built from commit $RELEASE_COMMIT."
+
+  promote:
+    needs: publish
+    permissions:
+      contents: write
+    concurrency:
+      group: promote-latest-hub-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/select-server-release.py
+          sparse-checkout-cone-mode: false
+      # The runner retains at most one pending promotion. Recompute from all
+      # completed publications so a coalesced job cannot lose a newer version.
+      - name: Promote the highest published Hub version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # GitHub's release listing may lag the completed publication.
+          for delay in 0 5 10; do
+            sleep "$delay"
+            if latest=$(gh api --paginate --jq '.[] | @json' -H 'Cache-Control: no-cache' "repos/$GH_REPO/releases?per_page=100" |
+              python3 scripts/select-server-release.py "$GITHUB_REF_NAME"); then
+              [[ $latest =~ ^hub-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
+              gh release edit "$latest" --latest
+              exit 0
+            fi
+          done
+          echo "Could not verify a complete release at or above $GITHUB_REF_NAME." >&2
+          exit 1

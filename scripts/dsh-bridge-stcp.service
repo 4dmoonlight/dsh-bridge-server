@@ -1,0 +1,27 @@
+[Unit]
+Description=Private FRP proxies for Google-enrolled DSH Macs
+After=dsh-bridge.service network-online.target
+PartOf=dsh-bridge.service
+
+[Service]
+DynamicUser=yes
+UMask=0077
+CacheDirectory=dsh-bridge-stcp
+CacheDirectoryMode=0700
+RuntimeDirectory=dsh-bridge-stcp
+RuntimeDirectoryMode=0700
+LoadCredential=frps.toml:/etc/dsh-bridge-stcp/frps.toml
+LoadCredential=ca.pem:/etc/dsh-bridge-stcp/ca.pem
+LoadCredential=tls.key:/etc/dsh-bridge-stcp/tls.key
+ExecStart=/usr/bin/python3 -Es /usr/local/lib/dsh-bridge-stcp/run-mobile-frps.py
+Restart=on-failure
+RestartSec=5
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=dsh-bridge.service

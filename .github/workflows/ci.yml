@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    name: ${{ matrix.check }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: server, runner: ubuntu-latest, node: '24', python: '3.13' }
+          - { check: 'Production compatibility', runner: ubuntu-24.04, node: '22', python: '3.9' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: hub tests
+        working-directory: apps/server
+        run: npm test
+      - name: plugin tests
+        working-directory: packages/dsh-cross-device
+        run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Release tooling tests
+        run: python -B -m unittest discover -s scripts -p 'test_*.py'
+
+  macos:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: swift build
+        working-directory: apps/macos
+        run: swift build
+      - name: swift test
+        working-directory: apps/macos
+        run: swift test
+      - name: Test iOS session handling
+        run: swift test --package-path apps/ios
+      - name: Build iOS app for the simulator
+        run: xcodebuild -quiet -project apps/ios/BridgeSync.xcodeproj -target BridgeSync -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify macOS VPN sockets and default network routing
+        working-directory: packages/dsh-cross-device
+        run: node --test test/system-vpn-*.test.js test/vpn*.test.js
+      - name: Exercise live session fetch and offline fallback
+        run: |
+          export DSH_SESSIONS_DIR="$RUNNER_TEMP/dsh-sessions"
+          session="$DSH_SESSIONS_DIR/workspace/ci-session"
+          mkdir -p "$session"
+          echo '{"type":"session","version":4,"id":"ci-session","createdAt":1767225600000,"cwd":"/workspace"}' > "$session/session.v4.jsonl"
+          bash scripts/e2e.sh
+      - name: installer dry-run (bash 3.2)
+        run: |
+          bash install.sh all --dry-run
+          bash -n packages/dsh-cross-device/scripts/install.sh

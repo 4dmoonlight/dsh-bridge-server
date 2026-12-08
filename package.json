@@ -1,0 +1,16 @@
+{
+  "name": "dsh-bridge-server",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Hub-mediated DSH session sync: hub server, deployment tooling and native macOS and iOS clients",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/4dmoonlight/dsh-bridge-server.git"
+  },
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "test:server": "pnpm --dir apps/server test",
+    "e2e": "bash scripts/e2e.sh"
+  }
+}

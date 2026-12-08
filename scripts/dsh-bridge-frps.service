@@ -1,0 +1,30 @@
+[Unit]
+Description=Mobile plugin FRP service for the selected DSH Bridge release
+PartOf=dsh-bridge.service
+After=dsh-bridge.service network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+UMask=0077
+CacheDirectory=dsh-bridge-frps
+CacheDirectoryMode=0700
+RuntimeDirectory=dsh-bridge-frps
+RuntimeDirectoryMode=0700
+LoadCredential=frps.toml:/etc/dsh-bridge-frp/frps.toml
+LoadCredential=token:/etc/dsh-bridge-frp/token
+LoadCredential=frps.crt:/etc/dsh-bridge-frp/frps.crt
+LoadCredential=frps.key:/etc/dsh-bridge-frp/frps.key
+ExecStart=/usr/bin/python3 -Es /usr/local/lib/dsh-bridge-frp/run-mobile-frps.py
+Restart=on-failure
+RestartSec=10
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/dsh-bridge -/var/lib/dsh-bridge
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=dsh-bridge.service

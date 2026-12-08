@@ -1,0 +1,6 @@
+[submodule "vendor/dsh-mobile-server"]
+	path = vendor/dsh-mobile-server
+	url = https://github.com/WNLUO/dsh-mobile-server.git
+[submodule "packages/dsh-cross-device"]
+	path = packages/dsh-cross-device
+	url = https://github.com/4dmoonlight/dsh-bridge-plugin.git
