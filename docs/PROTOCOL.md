@@ -46,9 +46,10 @@ Clients should trim before pushing: `dsh-bridge` keeps the last 200 messages and
 
 ### `GET /healthz` (no auth)
 ```json
-{ "ok": true, "protocol": "bridge/1", "version": "0.1.0", "serverTime": "…", "uptimeSec": 12, "devices": 1, "sessions": 3 }
+{ "ok": true, "protocol": "bridge/1", "version": "0.2.6", "serverTime": "…", "uptimeSec": 12, "devices": 1, "sessions": 3 }
 ```
 
+Starting with Hub 0.2.6, `version` in both health and metadata responses identifies the running server package. Use `protocol` for wire compatibility.
 `HEAD /healthz` is answered like `GET` with an empty body, so `curl -I` works.
 
 ### `GET /v1/meta` (no auth)

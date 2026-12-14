@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import pkg from '../package.json' with { type: 'json' };
 import { Store } from './store.js';
 import { startStcpBroker } from './stcp.js';
 import { StateHistory } from './state-history.js';
@@ -15,7 +16,7 @@ import { startPortalTls } from './web-portal-tls.js';
 import { createGoogleOAuth, GOOGLE_API_PATH } from './google-oauth.js';
 import { HttpError, PROTOCOL, nowIso, readJson, safeEqual, sendEmpty, sendJson } from './util.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = pkg.version;
 
 /**
  * @param {{

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import pkg from '../package.json' with { type: 'json' };
 import { INSTANCE_TOKEN, call, registerDevice, sessionPayload, startHub } from './helpers.js';
 
 test('health and meta describe the protocol', async () => {
@@ -9,9 +10,11 @@ test('health and meta describe the protocol', async () => {
     assert.equal(health.status, 200);
     assert.equal(health.json.ok, true);
     assert.equal(health.json.protocol, 'bridge/1');
+    assert.equal(health.json.version, pkg.version);
 
     const meta = await call(hub.url, '/v1/meta', { token: null });
     assert.equal(meta.status, 200);
+    assert.equal(meta.json.version, health.json.version);
     assert.equal(meta.json.capabilities.sessionSync, true);
 
     // HEAD is GET without a body: `curl -I`-style health checks must not 404.
