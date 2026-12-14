@@ -20,7 +20,8 @@ import { TestWebSocket } from '../apps/server/test/ws-client.js';
 
 const exec = promisify(execFile);
 const dsh = process.env.DSH_BIN || 'dsh';
-const currentPlugin = fileURLToPath(new URL('../packages/dsh-cross-device/', import.meta.url));
+const currentPlugin = process.env.DSH_PLUGIN_DIR || fileURLToPath(new URL('../packages/dsh-cross-device/', import.meta.url));
+const testPath = process.env.DSH_BRIDGE_TEST_PATH;
 const localApi = '/api/cross-device/web';
 const viewContext = '/plugins/dsh-cross-device/view-context.json';
 const portalDataPort = process.argv.includes('--portal-8443') ? 8443 : undefined;
@@ -30,7 +31,7 @@ const portalOrigin = 'https://relay.example.test';
 const children = [];
 const managedFrp = process.argv.includes('--managed-frp');
 const frpMode = managedFrp || process.argv.includes('--frp');
-const legacyMode = frpMode || portalMode;
+const legacyMode = frpMode || portalMode || mobileMode;
 if (legacyMode && !process.env.DSH_LEGACY_PLUGIN_DIR) throw Error('These compatibility checks need DSH_LEGACY_PLUGIN_DIR pointing to an older plugin checkout.');
 const pluginDir = legacyMode ? process.env.DSH_LEGACY_PLUGIN_DIR : currentPlugin;
 const temp = await mkdtemp(join(tmpdir(), 'bridge-web-e2e-'));
@@ -172,6 +173,12 @@ async function startDsh(name, fixtureWeb) {
   await mkdir(home);
   const dshHome = join(home, '.dsh');
   const env = { PATH: process.env.PATH, HOME: home, DSH_HOME: dshHome, TMPDIR: home, DSH_BRIDGE_DESKTOP_NOTIFICATIONS: '0' };
+  if (testPath) {
+    for (const key of ['DSH_BRIDGE_GO_BIN', 'DSH_BRIDGE_IROH_BIN', 'DSH_BRIDGE_ICE_SERVERS',
+      'DSH_BRIDGE_IROH_RELAY', 'DSH_BRIDGE_DERP_MAP_URL', 'IN_TS_TEST']) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+  }
   const frpLocalPort = await freePort();
   env.DSH_BRIDGE_FRP_LOCAL_PORT = String(frpLocalPort);
   if (!coldFrpc && (stcpMode || managedFrp) && process.env.FRPC_BIN) env.DSH_BRIDGE_FRPC_BIN = process.env.FRPC_BIN;
@@ -421,7 +428,7 @@ async function googleLogin(device, nativeCookie) {
   assert.equal(handoff.origin, device.origin);
   assert.equal(handoff.pathname, '/dsh-bridge-google');
   assert.equal(handoff.search, '');
-  const html = await http(device, handoff.pathname);
+  const html = await http(device, handoff.pathname, { cookie: nativeCookie + '; ' + flowCookie });
   assert.equal(html.status, 200);
   const payload = Object.fromEntries(new URLSearchParams(handoff.hash.slice(1)));
   assert.equal((await api(device, nativeCookie, '/google/complete', payload)).status, 403, 'missing flow cookie');
@@ -654,7 +661,7 @@ try {
   const [peer] = devices;
   assert.equal(peer.device_name, 'target');
   assert.equal(ok(await api(b, bCookie, '/status')).remote_control_enabled, true);
-  const target = { device_id: peer.device_id };
+  const target = { device_id: peer.device_id, ...(!legacyMode && { preferred: testPath || 'frp' }) };
   assert.equal(peer.paired, true, 'same Google account is connectable before exchanging cards');
   if (coldFrpc) {
     assert.equal(process.platform, 'darwin');
@@ -685,7 +692,8 @@ try {
   const view = { origin: entry.origin, authority: entry.host, port: Number(entry.port) };
   assert.equal((await http(view, '/')).status, 401, 'unclaimed view is not authenticated');
   const page = await http(view, entry.pathname, { headers: { 'sec-fetch-site': 'cross-site' } });
-  assert.equal(ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id).route, (stcpMode || frp) ? 'frp' : 'hub');
+  const expectedRoute = testPath || ((stcpMode || frp) ? 'frp' : 'hub');
+  assert.equal(ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id).route, expectedRoute);
   assert.equal(page.status, 200, 'one-click handoff is served through the relay');
   const [_, handoffScript] = /<script>([^]*?)<\/script>/.exec(page.text);
   const body = { grant: entry.hash.slice(1) };
@@ -716,7 +724,7 @@ try {
   assert.equal((await http(view, localApi + '/status', { cookie: browserCookie })).status, 404);
   const context = ok(await http(view, viewContext, { cookie: browserCookie }));
   assert.equal(context.view, 'remote');
-  assert.equal(context.route, (stcpMode || frp) ? 'frp' : 'hub');
+  assert.equal(context.route, expectedRoute);
   if (!legacyMode) {
     const targetUpdate = ok(await api(b, bCookie, '/status')).plugin_update;
     const viewerUpdate = ok(await api(a, aCookie, '/status')).plugin_update;
@@ -761,6 +769,17 @@ try {
   const { diagnostics } = ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id);
   assert.match(diagnostics.connection_id, /^[a-f0-9]{24}$/);
   assert.ok(hub.logs.some(row => row.connection_id === diagnostics.connection_id && row.event === 'lease.open'));
+  if (testPath) {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const report = ok(await api(a, aCookie, '/diagnostics', {}));
+      const rows = report.recent.filter(row => row.connection_id === diagnostics.connection_id);
+      if (rows.some(row => row.event === 'view.opened' && row.route === expectedRoute) &&
+          rows.some(row => row.event === 'carrier.accept' && row.route === expectedRoute)) break;
+      assert.ok(Date.now() < deadline, 'both devices should report the same connection ID and carrier');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
   for (const [name, event] of [['viewer', 'route.selected'], ['target', 'carrier.accept']]) {
     const lines = await readFile(join(temp, name, '.dsh', 'cross-device', 'connections.jsonl'), 'utf8');
     const connection = lines.trim().split('\n').map(JSON.parse).filter(row => row.connection_id === diagnostics.connection_id);
@@ -799,7 +818,7 @@ try {
   assert.notEqual((await api(a, aCookie, '/open', target)).status, 200, 'the target rejects a previously paired viewer');
   const staleView = await http(view, '/', { cookie: browserCookie }).catch(() => ({ status: 503 }));
   assert.notEqual(staleView.status, 200, 'old relay view cannot reconnect after revocation');
-  console.log('Paired Web E2E OK:', stcpMode ? 'automatic STCP' : managedFrp ? 'managed FRP and same-view Hub failover' : frp ? 'FRP forwarding' : 'encrypted Hub forwarding', 'with automatic hosting after restart, native DSH and account-wide revocation');
+  console.log('Paired Web E2E OK:', expectedRoute, 'with automatic hosting after restart, native DSH and account-wide revocation');
   }
 } finally {
   await Promise.all(children.map(async child => {

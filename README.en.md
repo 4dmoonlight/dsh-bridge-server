@@ -67,11 +67,11 @@ With session sync enabled, the plugin coalesces filesystem changes and periodica
 
 The Cross-device panel shows the running plugin version and the latest version published on GitHub. When you open a paired Mac’s Web view, these versions refer to the target Mac. Targets running 0.4.3 or later support one-click upgrades from this view. Restart DSH on the target after installation to load the update. For older targets, perform the first upgrade locally.
 
-In the local DSH Cross-device panel, generate the AI-HUB pairing code and scan it with the phone app. It uses the same routes as the mobile management panel, including the published FRP endpoint when available. The manual direct address is under Advanced settings. Macs pair through Google sign-in on the same page. To migrate the standalone mobile plugin, run `bash packages/dsh-cross-device/scripts/install.sh --replace-mobile` and restart DSH. Existing phone credentials and network settings carry over. [Mobile pairing and installation](docs/INSTALL.md#ai-hub-phone-pairing)
+For phone pairing, install the standalone [AI-HUB plugin](https://github.com/WNLUO/dsh-mobile-plugin) and use its own pairing panel.
 
-Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins automatically pin device certificates and prefer private FRP (STCP) when enabled, with encrypted Hub fallback. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
+Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh and optional system VPN, with STCP and encrypted Hub fallback. Open **连接设置 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
 
-To use a macOS split-tunnel VPN, open **跨设备 → 管理 VPN 配置**, enter the target Mac’s private IP and select that profile beside the device. Automatic routing tries this VPN first and keeps ordinary Internet traffic on the existing default network. The profile can allow other applications to use the system VPN’s private subnet routes. [System VPN setup](docs/WEB-ACCESS.md#private-vpn-lan-access)
+To use a macOS split-tunnel VPN, open **跨设备 → 连接设置 → 管理 VPN 配置**, enter the target Mac’s private IP and select that profile beside the device. Automatic routing tries this VPN first and keeps ordinary Internet traffic on the existing default network. The profile can allow other applications to use the system VPN’s private subnet routes. [System VPN setup](docs/WEB-ACCESS.md#private-vpn-lan-access)
 
 When both Macs and the Hub support renewal, an active paired Web view renews its authorization before expiry and keeps its original tab and WebSocket. Closing the tab releases its connection after the idle grace period. Revoking a device ends its authorization immediately.
 
@@ -102,7 +102,7 @@ BRIDGE_PORT=8787 BRIDGE_DATA_DIR=~/.dsh-bridge/hub-data \
 For remote deployments always put it behind TLS (Caddy, nginx, Cloudflare Tunnel).
 See [installation](docs/INSTALL.md). For the Hub, [optional release-driven deployments](docs/DEPLOY.md#optional-release-driven-automatic-deployments) do not restart the server on ordinary pushes.
 
-The integrated AI-HUB phone connection can use an optional [frp connection](docs/DEPLOY.md#mobile-plugin-frp) on the same Hub host. The plugin manages frpc on the Mac. The deployed Hub tag selects the frps version.
+The standalone AI-HUB phone plugin can use an optional [frp connection](docs/DEPLOY.md#mobile-plugin-frp) on the same Hub host. The plugin manages frpc on the Mac. The deployed Hub tag selects the frps version.
 
 The optional [mobile protocol relay](docs/DEPLOY.md#mobile-protocol-relay) is built from the upstream Rust source pinned by the Hub tag. The plugin registers over WSS and phones reach the relay on a dedicated HTTPS hostname.
 
@@ -126,7 +126,7 @@ python3 -B -m unittest discover -s scripts -p 'test_*.py'  # release selection, 
 swift test --package-path apps/ios  # iOS session reading (on macOS)
 bash scripts/e2e.sh           # native client live and stored paths
 node scripts/e2e-web.mjs           # requires the dsh CLI; two local profiles, simulated Google and relay
-node scripts/e2e-web.mjs --mobile   # install the plugin dependencies first; checks QR pairing and Google discovery
+DSH_BRIDGE_TEST_PATH=lan node scripts/e2e-web.mjs   # verify LAN access and diagnostics from both devices
 ```
 
 ## Limits

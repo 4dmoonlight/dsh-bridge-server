@@ -1,12 +1,14 @@
 import { BlockList, isIP } from 'node:net';
 import { HttpError, readJson, safeEqual, sendJson } from './util.js';
+import { WebDiagnostics } from './web-diagnostics.js';
 
 export const WEB_API_PATH = '/api/v1/web';
 const CLAIM_FAILURE_LIMIT = 12;
 const CLAIM_WINDOW_MS = 60_000;
 const WEB_BODY_LIMIT = 8 * 1024;
 
-export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_BODY_LIMIT }) {
+export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_BODY_LIMIT, logger }) {
+  const diagnostics = new WebDiagnostics(db, logger);
   // One failure window for the entire hub, not per identity or source IP.
   // This is independent of the legacy sync pairing quota.
   let failedClaims = [];
@@ -21,6 +23,11 @@ export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_
     const deviceId = token ? db.findDeviceId(token) : null;
     if (!deviceId) throw new HttpError(401, 'unauthorized');
     return deviceId;
+  };
+  const requireGoogle = (deviceId) => {
+    const subject = db.findGoogleSubject(deviceId);
+    if (!subject) throw new HttpError(403, 'google_binding_required');
+    return subject;
   };
 
   const routes = new Map([
@@ -65,7 +72,16 @@ export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_
       if (db.publishPresence(deviceId, requiredString(body, 'device_name'), webOrigin(body.web_url))) {
         stateHistory?.touch(db.findGoogleSubject(deviceId), deviceId);
       }
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, ...(body.diagnostics === true && db.findGoogleSubject(deviceId) && { diagnostics: true }) });
+    }],
+    ['POST /diagnostics', async (req, res, token) => {
+      const deviceId = requireWeb(token);
+      const body = await bodyOf(req);
+      requireGoogle(deviceId);
+      sendJson(res, 200, diagnostics.report(deviceId, body));
+    }],
+    ['GET /diagnostics', (req, res, token, url) => {
+      sendJson(res, 200, diagnostics.read(requireGoogle(requireWeb(token)), url.searchParams));
     }],
     ['GET /devices', (req, res, token) => {
       sendJson(res, 200, { devices: db.listPeers(requireWeb(token)) });
@@ -94,7 +110,7 @@ export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_
     if (url.searchParams.has('token') || url.searchParams.has('access_token')) {
       throw new HttpError(401, 'unauthorized');
     }
-    return handler(req, res, bearerOf(req));
+    return handler(req, res, bearerOf(req), url);
   };
 }
 

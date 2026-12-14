@@ -55,11 +55,11 @@ cd dsh-bridge-server
 
 ## 在浏览器打开远端 DSH
 
-在本机 DSH 的「跨设备 → AI-HUB 手机配对」生成 AI-HUB 配对码，用手机 App 扫码连接。配对码与手机管理页使用同一组线路，包含已发布的 FRP 地址。手动直连地址可在「高级设置」中查看和修改。Mac 之间在同一页使用 Google 登录。迁移独立版手机插件时，运行 `bash packages/dsh-cross-device/scripts/install.sh --replace-mobile` 后重启 DSH。已有手机凭据和线路设置继续生效。[手机配对与网络设置](https://github.com/4dmoonlight/dsh-bridge-plugin/blob/main/README.md#ai-hub-手机配对)
+如需配对手机，请单独安装 [AI-HUB 手机插件](https://github.com/WNLUO/dsh-mobile-plugin) 并在该插件内完成配对。
 
-两台 Mac 安装本部署的插件，在「跨设备」登录同一 Google 账号后，点击在线设备的「打开 Web」。插件会自动验证设备证书；启用 STCP 的部署优先使用 FRP，线路不可用时回退到加密 Hub。设备列表会提示新加入的 Mac，点击「撤销设备」可断开它的连接。[部署与连接说明](docs/WEB-ACCESS.md)
+两台 Mac 安装本部署的插件，在「跨设备」登录同一 Google 账号后，点击在线设备的「打开 Web」。插件验证设备证书，支持局域网、IPv6、FRP XTCP、Tailcat、WebRTC、iroh 和可选系统 VPN，自动回退到 STCP 或加密 Hub。本机「连接设置 → 连接诊断（近 24 小时）」显示同账号的脱敏连接事件。设备列表会提示新加入的 Mac，点击「撤销设备」可断开它的连接。[部署与连接说明](docs/WEB-ACCESS.md)
 
-已连接系统分流 VPN 时，可在「跨设备 → 管理 VPN 配置」为目标 Mac 填写内网 IP，并在设备行选用。自动线路优先尝试该 VPN，普通上网继续走原来的默认网络。配置中可允许其他应用走系统 VPN 的私有网段。[系统 VPN 设置](docs/WEB-ACCESS.md#private-vpn-lan-access)
+已连接系统分流 VPN 时，可在「跨设备 → 连接设置 → 管理 VPN 配置」为目标 Mac 填写内网 IP，并在设备行选用。自动线路优先尝试该 VPN，普通上网继续走原来的默认网络。配置中可允许其他应用走系统 VPN 的私有网段。[系统 VPN 设置](docs/WEB-ACCESS.md#private-vpn-lan-access)
 
 两台 Mac 和 Hub 都支持自动续期时，正在使用的配对 Web 页面会在授权到期前续期，原标签页和 WebSocket 可以继续使用。关闭页面后插件会回收连接，撤销设备会立即终止其授权。
 
@@ -89,7 +89,7 @@ BRIDGE_PORT=8787 BRIDGE_DATA_DIR=~/.dsh-bridge/hub-data \
 
 远程部署请务必放在 TLS 反代后面（Caddy/nginx/Cloudflare Tunnel），见 [安装说明](docs/INSTALL.md)。Hub 可选用 [发布驱动的自动部署](docs/DEPLOY.md#optional-release-driven-automatic-deployments)，普通推送不会重启服务器。
 
-使用 Bridge 内置的 AI-HUB 手机连接时，可以在同一台 Hub 服务器启用 [frp 直连](docs/DEPLOY.md#mobile-plugin-frp)。插件管理 Mac 上的 frpc，服务器按已部署的 Hub tag 选择 frps 版本。
+单独安装 AI-HUB 手机插件后，可以在同一台 Hub 服务器启用 [frp 直连](docs/DEPLOY.md#mobile-plugin-frp)。插件管理 Mac 上的 frpc，服务器按已部署的 Hub tag 选择 frps 版本。
 
 也可以部署[手机中转服务](docs/DEPLOY.md#mobile-protocol-relay)。Hub tag 固定上游 Rust 源码，CI 构建 Linux 二进制。插件通过 WSS 注册，手机使用独立 HTTPS 域名访问中转。
 
@@ -113,7 +113,7 @@ python3 -B -m unittest discover -s scripts -p 'test_*.py'  # 发布选择、校�
 swift test --package-path apps/ios  # 在 macOS 上测试 iOS 会话读取
 bash scripts/e2e.sh           # 原生客户端的 live 与 stored 路径
 node scripts/e2e-web.mjs           # 需 dsh CLI；本地双实例、模拟 Google 和中转
-node scripts/e2e-web.mjs --mobile   # 需先安装插件依赖；验证二维码配对与 Google 设备发现
+DSH_BRIDGE_TEST_PATH=lan node scripts/e2e-web.mjs   # 验证局域网连接和两端日志上报
 ```
 
 ## 已知边界

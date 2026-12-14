@@ -6,13 +6,13 @@
 
 ### Automatic FRP
 
-With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment, both plugins start outbound frpc clients. The target registers a private STCP service and the viewer opens a loopback visitor. Both obtain scoped credentials through the authenticated Hub. Each Mac needs only the deployment plugin and a Google login. On a clean Mac the plugin downloads the pinned macOS frpc release and verifies its SHA-256. The encrypted Hub carrier remains available during download or an FRP outage.
+With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment, both plugins start outbound frpc clients. The target registers private STCP and XTCP services with separate secrets. The viewer opens a loopback visitor for each candidate it tries. Both obtain scoped credentials through the authenticated Hub. Each Mac needs only the deployment plugin and a Google login. On a clean Mac the plugin downloads the pinned macOS frpc release and verifies its SHA-256. The encrypted Hub carrier remains available during download or an FRP outage.
 
 ### Connection configuration sync
 
 Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. At sign-in, startup and each 25-second presence update the plugin fetches its same-account device directory and connection preference. Opening the panel also refreshes these values. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
 
-The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. Automatic routing first tries a system VPN profile selected on the viewing Mac, then STCP when available with encrypted Hub fallback. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
+The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. Automatic routing first tries an assigned system VPN. To skip it, choose **不使用 VPN** on the device. Updated peers try on-link private addresses and global IPv6 with a short head start over XTCP, Tailcat, WebRTC and iroh. STCP and encrypted Hub remain available if preparation fails. **本机首选线路** selects one candidate before fallback and is stored in the viewing browser. A Hub-only lease disables other paths, including negotiation. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
 
 ## Private VPN LAN access
 
@@ -24,9 +24,11 @@ Only the direct data socket binds to the VPN interface. The plugin checks the ro
 
 A profile marked **需配置系统 VPN** can be migrated in place. Select the system service and confirm the target IP before saving. Some earlier profiles stored that address only in the Lima guest. The new profile keeps the device assignment and uses the macOS VPN service.
 
-### AI-HUB mobile pairing
+### Encrypted path negotiation
 
-Open **跨设备 → AI-HUB 手机配对** and choose **生成 AI-HUB 配对码**. On first use, confirm enabling phone access, then scan the code in AI-HUB. The Cross-device panel and mobile management page use the same AI-HUB invitation. The mobile plugin includes eligible routes such as LAN, manual addresses and published FRP endpoints. It can enroll Tailcat after pairing over another route. **管理线路和配对设备 → 自定义网络** opens the FRP settings. **高级设置** shows the saved manual direct address. The panel hides the image after two minutes.
+The Hub advertises `paths` on enrollment. A paired host opts in during registration. Both parties get the flag on eligible leases, so old targets and Hubs retain the existing connection flow. A viewer may open one extra binary WebSocket with `probe: true` alongside its data carrier. A separate lease binding inside pinned mutual TLS prevents negotiation from granting access to the Web service. Each HTTP/2 stream negotiates one route. Only the winner sends the normal admission proof. On reconnect the plugin negotiates a fresh carrier without replaying pending requests.
+
+LAN and IPv6 offers temporarily listen on eligible interface addresses. LAN dialing requires a matching subnet. Firewall rules may prevent direct inbound traffic. Native helpers exchange short-lived offers and answers inside the encrypted probe. Tailcat can use DERP, WebRTC can use a configured TURN service and iroh can use its own relays. A transport label describes the selected protocol and does not certify a direct path. See the [plugin setup](https://github.com/4dmoonlight/dsh-bridge-plugin#自动连接和诊断) for build instructions and network settings.
 
 ### Connection renewal
 
@@ -34,9 +36,15 @@ An active paired Mac view requests renewed authorization five minutes before its
 
 ## Connection diagnostics
 
+The local owner opens **跨设备 → 连接设置 → 连接诊断（近 24 小时）** to see successful and failed opens, fallbacks and recent events from the same Google account. Refresh to load new reports. A failed candidate can still lead to a successful open. Look for `route.selected`, `view.opened` or `view.failed` under the same connection ID.
+
+The Web presence handshake enables reporting on compatible Hubs. Devices submit up to 16 allowlisted events per 8 KiB request to `POST /api/v1/web/diagnostics`. The Hub accepts up to 240 new events per device per minute and deduplicates retries by device and event ID. The sender retries transient failures with backoff and keeps up to 256 events in memory per login. Pending events can be lost on shutdown. SQLite prunes at startup and on upload, retaining the latest 10,000 records per device for up to seven days by server receipt time. Device revocation cascades to stored reports. Journal retention is independent.
+
+`GET /api/v1/web/diagnostics` requires a Google-bound Web device bearer, as does POST. The response contains `since`, grouped `summary` rows with counts and mean elapsed times, and up to 100 `recent` events. Optional filters are `hours` (1–168, default 24), `route`, `device_id`, and `connection_id`. Only current same-account devices are visible. Reports are client observations. Use the Hub's own lease events to corroborate them.
+
 The device row shows the current carrier, the last successful connection’s handshake time and its 24-character log ID. The ID is a truncated, domain-separated hash of the lease ID. It grants no access. A reopened view receives a new lease, while a carrier reconnect inside a view keeps the ID.
 
-The Hub emits one JSON object per event on stdout. The installed systemd service sends stdout to the journal, whose retention follows the server’s journald configuration. Each Mac plugin writes newline-delimited JSON to `~/.dsh/cross-device/connections.jsonl` with mode 0600. At 1 MiB it keeps the previous file as `connections.jsonl.1`. Collect both Macs’ files for a timeline across the three processes. Timestamps are UTC; elapsed times are measured locally.
+The Hub emits one JSON object per event on stdout. The installed systemd service sends stdout to the journal, whose retention follows the server’s journald configuration. Each Mac plugin writes newline-delimited JSON to `~/.dsh/cross-device/connections.jsonl` with mode 0600. At 1 MiB it keeps the previous file as `connections.jsonl.1`. The Hub also journals accepted device reports. Local logs remain useful when the Hub was unreachable. Timestamps are UTC; elapsed times are measured locally.
 
 On the Hub, paste the log ID from the device row after `cid=` and search the intended time window:
 
@@ -59,18 +67,6 @@ rg --no-filename --fixed-strings "$cid" "$HOME/.dsh/cross-device" -g 'connection
 - Connection diagnostics contain only event names, correlation IDs, timing, route and bounded status fields. Device keys, tokens, addresses, request URLs, session content and terminal input are excluded. Local files are bounded and best effort. Long-term storage can ingest the existing JSON stream without changing the protocol.
 
 The field selection follows the [OpenTelemetry log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) and the [OWASP guidance on log content](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
-
-### AI-HUB phone diagnostics
-
-Reproduce the problem and search the Mac's log around that time. With a custom `DSH_HOME`, use its `cross-device` directory.
-
-```sh
-rg --no-filename '"event":"mobile\.' "${DSH_HOME:-$HOME/.dsh}/cross-device" -g 'connections.jsonl*'
-```
-
-After the plugin loads, `mobile.diagnostics_ready` marks the start of recording. The host records the HTTP status and elapsed time for QR requests, phone pairing and network changes with either mobile plugin. For LAN pairing, look for `mobile.qr`, followed by `mobile.lookup_ticket` and `mobile.issue_credential`. A QR response alone confirms only that the host answered the request. `mobile.frp_import` and `mobile.frp_stop` record management requests. Check the FRP panel for the resulting runtime state. Interrupted responses have `reason: "closed"`. Successful status polling is omitted.
-
-On the Cross-device panel, clicking **生成 AI-HUB 配对码** also writes `mobile.pairing_status` to the browser console when the status check returns. Its flags show whether pairing is denied and whether FRP has a configuration, is enabled, is running, or reports an address. A null flag means the provider did not supply that information.
 
 ## Browser-only entry (optional)
 

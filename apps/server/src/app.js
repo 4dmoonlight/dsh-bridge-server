@@ -52,7 +52,7 @@ export async function createHubApp(options) {
   });
   const stateHistory = new StateHistory();
   const api = createApiV1({ db, ws, stateHistory, instanceToken: options.instanceToken, bodyLimit });
-  const handleWeb = createWebApi({ stateHistory, db: db.web, instanceToken: options.instanceToken, bodyLimit });
+  const handleWeb = createWebApi({ stateHistory, db: db.web, instanceToken: options.instanceToken, bodyLimit, logger });
   let stcp;
   if (options.stcp) {
     try { stcp = await startStcpBroker(options.stcp, db.web); }

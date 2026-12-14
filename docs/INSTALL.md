@@ -79,19 +79,14 @@ in place. After updating Bridge, rerun the installer and restart DSH. For an Ele
 desktop profile, set `DSH_BIN` to the DSH CLI shipped with the desktop app. See
 [packages/dsh-cross-device/README.md](../packages/dsh-cross-device/README.md).
 
+For Tailcat, WebRTC and iroh with a source link, run `npm run build:transports` in
+the plugin directory using Go 1.27.1+ and stable Rust. The macOS release package
+fetches the matching helpers and verifies their checksums automatically.
+
 ### AI-HUB phone pairing
 
-On a profile with the standalone mobile plugin, run `./scripts/install.sh --replace-mobile`
-from the plugin directory. This installs the pinned mobile library, verifies the Bridge
-bundle and removes the profile's standalone plugin. Keep the same DSH home to retain
-the phone's identity, credentials and network settings.
-
-After restarting DSH, open **AI-HUB 手机配对** in the local Cross-device panel.
-Click **生成 AI-HUB 配对码**, enable phone access when prompted, and scan with AI-HUB.
-The code comes from the mobile panel and includes the routes it advertises for pairing.
-Open **管理线路和配对设备 → 自定义网络** to manage FRP. The code includes its public endpoint once published.
-Open **高级设置** (Advanced settings) to edit the saved manual direct address.
-Macs continue to pair with their Google account. Upstream updates are reviewed manually.
+Install and pair the [standalone phone plugin](https://github.com/WNLUO/dsh-mobile-plugin)
+separately. The Bridge connection diagnostics cover paired computer connections.
 
 ## Manual (no LaunchAgents)
 

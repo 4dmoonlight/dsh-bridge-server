@@ -17,8 +17,10 @@ export async function startStcpBroker({ host, port, ca, hookPort }, db) {
     if (typeof id !== 'string' || !/^[\w-]{1,200}$/.test(id) || typeof client.metas?.ticket !== 'string' ||
         !safeEqual(client.metas.ticket, derive('login', id)) || !db.findGoogleSubject(id) || !db.deviceKey(id)) return false;
     if (op === 'Login') return true;
-    return op === 'NewProxy' && content.proxy_type === 'stcp' && content.proxy_name === id + '.bridge' &&
-      typeof content.sk === 'string' && safeEqual(content.sk, derive('service', id));
+    const xtcp = content.proxy_type === 'xtcp';
+    return op === 'NewProxy' && (xtcp || content.proxy_type === 'stcp') &&
+      content.proxy_name === id + (xtcp ? '.bridge-p2p' : '.bridge') &&
+      typeof content.sk === 'string' && safeEqual(content.sk, derive(xtcp ? 'xtcp' : 'service', id));
   }
   const rpc = createServer(async (req, res) => {
     let ok = false;
@@ -34,8 +36,11 @@ export async function startStcpBroker({ host, port, ca, hookPort }, db) {
   rpc.listen(hookPort, '127.0.0.1');
   await once(rpc, 'listening');
   return {
-    host(id) { return { ...profile(id), secret: derive('service', id) }; },
-    visitor(viewer, target) { return { ...profile(viewer), target, secret: derive('service', target) }; },
+    host(id) { return { ...profile(id), secret: derive('service', id), xtcp_secret: derive('xtcp', id) }; },
+    visitor(viewer, target, paths) {
+      return { ...profile(viewer), target, secret: derive('service', target),
+        ...(paths && { xtcp_secret: derive('xtcp', target) }) };
+    },
     close() { return new Promise(resolve => rpc.close(resolve)); },
   };
 }

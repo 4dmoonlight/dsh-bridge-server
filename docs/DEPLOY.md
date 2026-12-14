@@ -315,7 +315,7 @@ On a release-managed Hub with Google login enabled, run the following once from 
 sudo bash scripts/install-google-stcp.sh frp.example.com 6010
 ```
 
-The installer restarts the Hub and installs a dedicated systemd frps companion using the release-pinned binary. Its TLS certificate covers the specified DNS name. The private authorization hook listens on loopback port 18791. Keep that hook local. The hook admits enrolled devices and restricts each device to its own STCP service. Inspect `systemctl status dsh-bridge-stcp` after activation. The Hub serves its public certificate over authenticated HTTPS. Rotate the two-year service certificate and key together and restart both services before expiry.
+The installer restarts the Hub and installs a dedicated systemd frps companion using the release-pinned binary. Its TLS certificate covers the specified DNS name. The private authorization hook listens on loopback port 18791. Keep that hook local. The hook admits enrolled devices and restricts each device to its own STCP and XTCP services with distinct secrets. The two proxies share the existing frps control listener and callback. XTCP needs UDP connectivity on the Macs for NAT traversal. Inspect `systemctl status dsh-bridge-stcp` after activation. The Hub serves its public certificate over authenticated HTTPS. Rotate the two-year service certificate and key together and restart both services before expiry.
 
 Produce a plugin package for the deployment on the build machine. Use an output directory outside the public checkout. The generated package embeds the public HTTPS Hub origin. Distribute it through the deployment's trusted installation channel.
 
