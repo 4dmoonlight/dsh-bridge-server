@@ -5,7 +5,7 @@ const RETENTION_HOURS = 7 * 24;
 const routes = new Set(['vpn', 'lan', 'ipv6', 'tailcat', 'xtcp', 'webrtc', 'iroh', 'frp', 'hub']);
 const events = new Set([
   'host.ready', 'host.retry', 'frp.host_retry', 'frp.listener_failed', 'paths.failed', 'paths.ready',
-  'route.start', 'route.selected', 'route.closed', 'route.failed', 'route.fallback', 'route.skipped',
+  'route.start', 'route.measured', 'route.selected', 'route.closed', 'route.failed', 'route.fallback', 'route.skipped',
   'carrier.accept', 'carrier.rejected', 'view.lease_received', 'view.opened', 'view.failed',
   'view.renewed', 'view.renew_failed', 'presence.failed', 'presence.recovered',
   'device.enrolled', 'device.revoked', 'pair.enrolled', 'state.snapshot', 'state.resync', 'state.catchup',
@@ -25,6 +25,7 @@ const fields = {
   route: value => routes.has(value), reason: value => reasons.has(value),
   http_status: value => Number.isInteger(value) && value >= 100 && value <= 599,
   feed: value => value === 'presence' || value === 'sidebar',
+  rtt_ms: value => count(value) && value <= 60_000,
   elapsed_ms: count, retry_ms: count, cursor_seq: count, changed_rows: count, consecutive_failures: count,
 };
 

@@ -19,6 +19,7 @@ test('frps admits an enrolled credential only for its own private proxy and reje
   const web = '/api/v1/web/relay';
   const response = await call(hub.url, web + '/enroll', { method: 'POST', token: mac.token, body: { fingerprint: 'b'.repeat(64) } });
   assert.equal(response.json.paths, true);
+  assert.equal(response.json.latency, true);
   const { user, ticket, secret, xtcp_secret } = response.json.stcp;
   assert.notEqual(xtcp_secret, secret);
   const client = { user, metas: { ticket } };
@@ -48,8 +49,11 @@ test('frps admits an enrolled credential only for its own private proxy and reje
   assert.equal(automatic.json.stcp.target, mac.device_id);
   assert.equal(automatic.json.stcp.xtcp_secret, xtcp_secret);
   assert.equal(automatic.json.paths, true);
+  assert.equal(automatic.json.latency, undefined, 'a paths-only host keeps the original handshake');
   assert.equal(automatic.json.hub_only, false);
-  assert.equal((await host.nextJson()).hub_only, false);
+  const grant = await host.nextJson();
+  assert.equal(grant.hub_only, false);
+  assert.equal(grant.latency, undefined);
   await call(hub.url, web + '/settings', { method: 'POST', token: mac.token, body: { route: 'hub', revision: 0 } });
   const hubOnly = await open();
   assert.equal(hubOnly.status, 200);

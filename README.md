@@ -29,7 +29,7 @@ Mac (dsh-bridge)  ──push──►  中转服务器 (hub)  ◄──list/read
 
 ## 快速开始
 
-要求：macOS 13+、Node ≥ 22.5、Xcode 命令行工具、`zstd`（`brew install zstd`）。
+要求：搭载 Apple 芯片的 Mac、macOS 13+、Node ≥ 22.5、Xcode 命令行工具、`zstd`（`brew install zstd`）。
 
 ```bash
 git clone --recurse-submodules https://github.com/4dmoonlight/dsh-bridge-server.git
@@ -59,11 +59,11 @@ cd dsh-bridge-server
 
 两台 Mac 安装本部署的插件，在「跨设备」登录同一 Google 账号后，点击在线设备的「打开 Web」。插件验证设备证书，支持局域网、IPv6、FRP XTCP、Tailcat、WebRTC、iroh 和可选系统 VPN，自动回退到 STCP 或加密 Hub。本机「连接设置 → 连接诊断（近 24 小时）」显示同账号的脱敏连接事件。设备列表会提示新加入的 Mac，点击「撤销设备」可断开它的连接。[部署与连接说明](docs/WEB-ACCESS.md)
 
-已连接系统分流 VPN 时，可在「跨设备 → 连接设置 → 管理 VPN 配置」为目标 Mac 填写内网 IP，并在设备行选用。自动线路优先尝试该 VPN，普通上网继续走原来的默认网络。配置中可允许其他应用走系统 VPN 的私有网段。[系统 VPN 设置](docs/WEB-ACCESS.md#private-vpn-lan-access)
+已连接系统分流 VPN 时，可在「跨设备 → 连接设置 → 管理 VPN 配置」为目标 Mac 填写内网 IP，并在设备行选用。选中的 VPN 也参与自动选线，普通上网继续走原来的默认网络。配置中可允许其他应用走系统 VPN 的私有网段。[系统 VPN 设置](docs/WEB-ACCESS.md#private-vpn-lan-access)
 
 两台 Mac 和 Hub 都支持自动续期时，正在使用的配对 Web 页面会在授权到期前续期，原标签页和 WebSocket 可以继续使用。关闭页面后插件会回收连接，撤销设备会立即终止其授权。
 
-使用同一 Hub 和 Google 账号登录后，插件会自动同步设备名称、证书指纹和账号的连接方式。默认自动选择线路，也可以在「同账号连接方式」选择「仅使用加密 Hub 中继」。设置对该账号之后发起的连接生效。部署版插件自带 Hub 地址，通用版首次登录需要填写。设备令牌和私钥只保存在各自的 Mac。
+使用同一 Hub 和 Google 账号登录后，插件会自动同步设备名称、证书指纹和账号的连接方式。两端插件和 Hub 均支持时，自动模式按实测往返延迟选线，每 10 分钟复测。网络不稳会提前复测，两次检测的启动时间相隔超过 60 秒。也可以在「同账号连接方式」选择「仅使用加密 Hub 中继」。设置对该账号之后发起的连接生效。部署版插件自带 Hub 地址，通用版首次登录需要填写。设备令牌和私钥只保存在各自的 Mac。
 
 ## 命令
 

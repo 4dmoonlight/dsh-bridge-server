@@ -167,6 +167,17 @@ class ProbeRequestTest(unittest.TestCase):
                 conn.close.assert_called_once_with()
 
 
+class ColdStartTest(unittest.TestCase):
+    def test_waits_for_a_slow_listener_before_public_check(self):
+        cfg = pull.Config(REPO, 'hub.example.test', 443, 8787, None, 443, False)
+        with patch.object(pull, 'command'), patch.object(pull.time, 'sleep') as sleep, \
+                patch.object(pull, 'http_probe') as probe:
+            probe.side_effect = [pull.PullError('not listening')] * 5 + [None, None]
+            pull.check_health(cfg, None, pull.NODE)
+        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual([call.args[0] for call in probe.call_args_list], ['127.0.0.1'] * 6 + [cfg.public_host])
+
+
 class RolloutTest(unittest.TestCase):
     def setUp(self):
         self.work = Path(tempfile.mkdtemp())

@@ -80,8 +80,8 @@ desktop profile, set `DSH_BIN` to the DSH CLI shipped with the desktop app. See
 [packages/dsh-cross-device/README.md](../packages/dsh-cross-device/README.md).
 
 For Tailcat, WebRTC and iroh with a source link, run `npm run build:transports` in
-the plugin directory using Go 1.27.1+ and stable Rust. The macOS release package
-fetches the matching helpers and verifies their checksums automatically.
+the plugin directory using Go 1.27.1+ and stable Rust. The plugin supports Apple silicon Macs. Its release package
+fetches arm64 helpers and verifies their checksums automatically.
 
 ### AI-HUB phone pairing
 

@@ -12,7 +12,13 @@ With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment,
 
 Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. At sign-in, startup and each 25-second presence update the plugin fetches its same-account device directory and connection preference. Opening the panel also refreshes these values. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
 
-The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. Automatic routing first tries an assigned system VPN. To skip it, choose **不使用 VPN** on the device. Updated peers try on-link private addresses and global IPv6 with a short head start over XTCP, Tailcat, WebRTC and iroh. STCP and encrypted Hub remain available if preparation fails. **本机首选线路** selects one candidate before fallback and is stored in the viewing browser. A Hub-only lease disables other paths, including negotiation. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
+The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. With an updated Hub and both plugins updated, automatic routing chooses the lowest measured round-trip time among available paths. Candidates include the assigned system VPN, on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Choose **不使用 VPN** on the device to exclude its VPN.
+
+The viewing Mac compares paths when opening a connection and every ten minutes while connected. An unstable network triggers an early check. Each new check must start more than 60 seconds after the previous one, so an early request inside that interval waits. Older peers retain the existing connection flow.
+
+On a route change, new requests use the selected carrier. A long-lived WebSocket can keep using the previous carrier until it closes. The Hub allows a second data carrier on a latency-enabled lease so the viewer can switch back while that WebSocket is still open.
+
+**本机首选线路** selects one candidate before fallback and is stored in the viewing browser. A Hub-only lease disables other paths, including negotiation. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
 
 ## Private VPN LAN access
 
@@ -26,7 +32,7 @@ A profile marked **需配置系统 VPN** can be migrated in place. Select the sy
 
 ### Encrypted path negotiation
 
-The Hub advertises `paths` on enrollment. A paired host opts in during registration. Both parties get the flag on eligible leases, so old targets and Hubs retain the existing connection flow. A viewer may open one extra binary WebSocket with `probe: true` alongside its data carrier. A separate lease binding inside pinned mutual TLS prevents negotiation from granting access to the Web service. Each HTTP/2 stream negotiates one route. Only the winner sends the normal admission proof. On reconnect the plugin negotiates a fresh carrier without replaying pending requests.
+The Hub advertises `paths` and `latency` on enrollment. A paired host opts in during registration. Both parties get the supported flags on eligible leases. A viewer may open one extra binary WebSocket with `probe: true` alongside its data carrier. A separate lease binding inside pinned mutual TLS prevents negotiation from granting access to the Web service. Each HTTP/2 stream negotiates one route. Only the winner sends the normal admission proof. On reconnect the plugin negotiates a fresh carrier without replaying pending requests.
 
 LAN and IPv6 offers temporarily listen on eligible interface addresses. LAN dialing requires a matching subnet. Firewall rules may prevent direct inbound traffic. Native helpers exchange short-lived offers and answers inside the encrypted probe. Tailcat can use DERP, WebRTC can use a configured TURN service and iroh can use its own relays. A transport label describes the selected protocol and does not certify a direct path. See the [plugin setup](https://github.com/4dmoonlight/dsh-bridge-plugin#自动连接和诊断) for build instructions and network settings.
 
@@ -42,7 +48,7 @@ The Web presence handshake enables reporting on compatible Hubs. Devices submit 
 
 `GET /api/v1/web/diagnostics` requires a Google-bound Web device bearer, as does POST. The response contains `since`, grouped `summary` rows with counts and mean elapsed times, and up to 100 `recent` events. Optional filters are `hours` (1–168, default 24), `route`, `device_id`, and `connection_id`. Only current same-account devices are visible. Reports are client observations. Use the Hub's own lease events to corroborate them.
 
-The device row shows the current carrier, the last successful connection’s handshake time and its 24-character log ID. The ID is a truncated, domain-separated hash of the lease ID. It grants no access. A reopened view receives a new lease, while a carrier reconnect inside a view keeps the ID.
+The device row shows the current carrier, the last successful connection’s setup time, the round-trip time when available and a 24-character log ID. The ID is a truncated, domain-separated hash of the lease ID. It grants no access. A reopened view receives a new lease, while a carrier reconnect inside a view keeps the ID.
 
 The Hub emits one JSON object per event on stdout. The installed systemd service sends stdout to the journal, whose retention follows the server’s journald configuration. Each Mac plugin writes newline-delimited JSON to `~/.dsh/cross-device/connections.jsonl` with mode 0600. At 1 MiB it keeps the previous file as `connections.jsonl.1`. The Hub also journals accepted device reports. Local logs remain useful when the Hub was unreachable. Timestamps are UTC; elapsed times are measured locally.
 
@@ -61,6 +67,7 @@ rg --no-filename --fixed-strings "$cid" "$HOME/.dsh/cross-device" -g 'connection
 ```
 
 - `lease.open` and `lease.close` delimit authorization on the Hub. `hub.carrier_requested` means a standby was prepared. `route.selected` on the viewer identifies the actual path. The target records `carrier.accept` or `carrier.rejected` when it can associate a request with a lease.
+- `route.measured` reports a candidate's round-trip time in `rtt_ms`. Compare these measurements within a single check. A candidate can take longer to set up yet have lower latency once connected.
 - `route.failed` records a bounded reason such as `dns`, `refused`, `timeout` or `authentication`. `frp_slow` means Hub won the race. `cooldown` means recent failures gave the Hub a head start. `endpoint.updated` confirms a verified address change.
 - `view.lease_received` measures the Hub lease request on the viewing Mac. Compare it with `route.selected` to distinguish lease setup from the carrier handshake. On the hosting Mac, `host.retry` records when the control connection will retry, and `frp.host_retry` or `frp.listener_failed` identifies a private FRP startup problem. Retry delays are in `retry_ms`.
 - For missed state changes, search the plugin file for `state.catchup` or `state.resync`. The `feed`, `cursor_seq` and `changed_rows` fields distinguish Google presence from the sync sidebar. An expired cursor or Hub restart triggers a fresh snapshot. Session lists are refreshed per changed device. Commands and terminal input are never replayed.

@@ -276,7 +276,7 @@ export class WebRelay {
           }
         }
       }
-      return sendJson(res, 200, { enrolled: true, lease_renewal: true, paths: true, stcp: this.stcp?.host(identity.device_id) });
+      return sendJson(res, 200, { enrolled: true, lease_renewal: true, paths: true, latency: true, stcp: this.stcp?.host(identity.device_id) });
     }
     if (revoke) {
       if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || body.device_id === identity.device_id) throw new HttpError(400, 'invalid_device_id');
@@ -416,10 +416,12 @@ export class WebRelay {
     const targetKey = paired && this.db.deviceKey(deviceId);
     const hubOnly = Boolean(viewerKeyInfo && targetKey && this.db.connectionSettings(viewer.subject_hash).route === 'hub');
     lease.paths = Boolean(host.conn.paths && viewerKeyInfo && targetKey && !hubOnly);
+    lease.latency = lease.paths && host.conn.latency;
     lease.renewable = Boolean(requestRenewal && paired && host.conn.leaseRenewal && viewerKeyInfo && targetKey);
     if (lease.renewable) lease.viewerFingerprint = viewerKeyInfo.fingerprint;
     if (paired && !host.conn.send({ type: 'paired_lease', ...(proof && { route_challenge: true }), lease_id: lease.id, viewer_id: viewer.device_id,
       ...(lease.paths && { paths: true }),
+      ...(lease.latency && { latency: true }),
       ...(lease.renewable && { renewable: true }),
       ...(viewerKeyInfo && targetKey && { viewer_fingerprint: viewerKeyInfo.fingerprint, hub_only: hubOnly }),
       authority, grant_hash: grantHash, expires_at: lease.expiresAt })) {
@@ -432,6 +434,7 @@ export class WebRelay {
       reply.account_fingerprint = targetKey.fingerprint;
       reply.hub_only = hubOnly;
       if (lease.paths) reply.paths = true;
+      if (lease.latency) reply.latency = true;
       if (host.conn.stcp && this.stcp && !hubOnly) reply.stcp = this.stcp.visitor(viewer.device_id, deviceId, lease.paths);
     }
     if (!proof) return reply;
@@ -549,13 +552,14 @@ export class WebRelay {
     conn.accountEvents = paired && message.account_events === true;
     conn.stcp = paired && message.stcp === true;
     conn.paths = paired && message.paths === true;
+    conn.latency = conn.paths && message.latency === true;
     conn.probe = mode === 'viewer' && mux && message.probe === true;
     conn.leaseRenewal = paired && message.lease_renewal === true;
     const routeProofs = paired && message.route_proofs === true;
     if (typeof mode !== 'string' || !Object.hasOwn(fields, mode) || !hasKeys(message, 'type', 'token', fields[mode],
       ...(portalAccess ? ['portal_access'] : []), ...(mux ? ['mux'] : []), ...(paired ? ['paired'] : []), ...(routeProofs ? ['route_proofs'] : []), ...(conn.stcp ? ['stcp'] : []),
       ...(conn.accountEvents ? ['account_events'] : []), ...(conn.leaseRenewal ? ['lease_renewal'] : []),
-      ...(conn.paths ? ['paths'] : []), ...(conn.probe ? ['probe'] : []))) {
+      ...(conn.paths ? ['paths'] : []), ...(conn.latency ? ['latency'] : []), ...(conn.probe ? ['probe'] : []))) {
       return conn.close(1008, 'invalid_auth');
     }
     conn.mux = mux;
@@ -639,10 +643,15 @@ export class WebRelay {
 
   #startStream(conn, lease) {
     const host = lease.host;
-    // At most one encrypted path negotiation alongside the single application carrier.
-    if (conn.mux && (!host.conn.mux || (conn.probe && !lease.paths) ||
-        [...lease.streams].some(stream => stream.viewer.mux && Boolean(stream.viewer.probe) === Boolean(conn.probe)))) {
-      return conn.close(1008, 'mux_unavailable');
+    if (conn.mux) {
+      // A switched-away carrier can still be draining a long-lived WebSocket.
+      // Count pending joins as well as connected streams against each limit.
+      const limit = !conn.probe && lease.latency ? 2 : 1;
+      const matching = [...lease.streams].filter(({ viewer }) =>
+        viewer.mux && Boolean(viewer.probe) === Boolean(conn.probe));
+      if (!host.conn.mux || (conn.probe && !lease.paths) || matching.length >= limit) {
+        return conn.close(1008, 'mux_unavailable');
+      }
     }
     if (lease.streams.size >= LEASE_STREAM_LIMIT || host.streams >= HOST_STREAM_LIMIT ||
         !lease.starts.take() || !host.starts.take()) return conn.close(1008, 'rate_limited');

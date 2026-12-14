@@ -35,7 +35,7 @@ jobs:
         run: python -B -m unittest discover -s scripts -p 'test_*.py'
 
   macos:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:

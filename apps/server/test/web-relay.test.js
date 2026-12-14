@@ -49,32 +49,70 @@ function ws(hub, options = {}) {
   return openWebSocket(hub.url, { requestTarget: PATH, ...options });
 }
 
-test('one private path exchange can coexist with a paired data carrier, never on Hub-only leases', async t => {
+test('latency leases allow one probe and a replacement carrier while the previous one drains', async t => {
   const h = await fixture(t);
   h.web.enrollKey(h.target.device_id, FINGERPRINT);
   h.web.enrollKey(h.owner.device_id, NEXT_FINGERPRINT);
   const host = await ws(h);
-  send(host, { type: 'host', token: h.target.token, fingerprint: FINGERPRINT, mux: true, paired: true, paths: true });
+  send(host, { type: 'host', token: h.target.token, fingerprint: FINGERPRINT, mux: true, paired: true, paths: true, latency: true });
   assert.equal((await host.nextJson()).type, 'ready');
-  async function lease() {
+  async function lease(expectedPaths) {
     const opened = await requestOpen(h, h.owner, h.target, { paired: true });
     assert.equal(opened.status, 200);
     const grant = await host.nextJson();
-    assert.equal(grant.paths, opened.json.paths);
+    for (const frame of [grant, opened.json]) {
+      assert.equal(frame.paths, expectedPaths);
+      assert.equal(frame.latency, expectedPaths);
+    }
     return { type: 'viewer', lease_id: grant.lease_id, token: h.owner.token, mux: true };
   }
-  const hello = await lease();
+  const hello = await lease(true);
   send(await ws(h), { ...hello, probe: true });
   assert.equal((await host.nextJson()).probe, true);
-  send(await ws(h), hello);
-  assert.equal((await host.nextJson()).probe, undefined);
-  const duplicate = await ws(h);
-  send(duplicate, { ...hello, probe: true });
-  await closeFrame(duplicate, 1008, 'mux_unavailable');
+  async function carrier(hello) {
+    const viewer = await ws(h);
+    send(viewer, hello);
+    const incoming = await host.nextJson();
+    assert.equal(incoming.probe, undefined);
+    const target = await ws(h);
+    send(target, { type: 'join', token: h.target.token, connection_id: incoming.connection_id, mux: true });
+    assert.equal((await viewer.nextJson()).type, 'connected');
+    assert.equal((await target.nextJson()).type, 'connected');
+    return { viewer, target };
+  }
+  async function reject(hello) {
+    const socket = await ws(h);
+    send(socket, hello);
+    await closeFrame(socket, 1008, 'mux_unavailable');
+  }
+  const original = await carrier(hello);
+  const replacement = await carrier(hello);
+  await reject(hello);
+  await reject({ ...hello, probe: true });
+  for (const { viewer, target } of [original, replacement]) {
+    const bytes = randomBytes(16);
+    viewer.socket.write(encodeClientFrame(2, bytes));
+    assert.deepEqual((await target.nextFrame()).payload, bytes);
+  }
   h.web.saveConnectionSettings(h.web.findGoogleSubject(h.owner.device_id), 'hub', 0);
-  const forbidden = await ws(h);
-  send(forbidden, { ...await lease(), probe: true });
-  await closeFrame(forbidden, 1008, 'mux_unavailable');
+  const hubOnly = await lease();
+  await carrier(hubOnly);
+  await reject(hubOnly);
+  await reject({ ...hubOnly, probe: true });
+});
+
+test('latency requires a paired path-capable host and is never a viewer registration flag', async t => {
+  const h = await fixture(t);
+  const host = { type: 'host', token: h.target.token, fingerprint: FINGERPRINT, mux: true, paired: true };
+  for (const frame of [
+    { ...host, latency: true },
+    { ...host, paths: true, latency: 'true' },
+    { type: 'viewer', token: h.owner.token, mux: true, lease_id: 'x'.repeat(32), latency: true },
+  ]) {
+    const socket = await ws(h);
+    send(socket, frame);
+    await closeFrame(socket, 1008, 'invalid_auth');
+  }
 });
 
 test('paired renewal is owned, host-confirmed, retryable and bounded by the current deadline', async t => {

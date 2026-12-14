@@ -238,8 +238,8 @@ A host can add `mux: true` to its registration. A supporting Hub includes
 with the same field on its first frame. The Hub passes it on `incoming` and
 requires a matching `join`. Authentication and rendezvous use the existing JSON
 messages. After `connected`, both legs carry binary WebSocket messages containing
-up to 64 KiB of TLS bytes. The Hub admits one multiplexed carrier per lease and
-keeps its existing binding, expiry, rate and revocation checks.
+up to 64 KiB of TLS bytes. By default, each lease allows one multiplexed application
+carrier. All carriers use the existing binding, expiry, rate and revocation checks.
 
 Inside the pinned TLS connection, each HTTP request or native WebSocket connection
 can use an independent HTTP/2 CONNECT stream to the fixed authority `dsh`.
@@ -250,6 +250,16 @@ Loss of the carrier ends all its streams. A subsequent request can reconnect
 within the lease. In-flight operations are never replayed by the tunnel.
 A legacy viewer can still request a single stream. A new host retries legacy
 registration only when an older Hub explicitly rejects its registration shape.
+
+### Latency-based selection for paired views
+
+The enrollment reply advertises `paths: true` and `latency: true`. A paired multiplexed host may echo both flags during registration. A viewer sends neither flag. For a host that opted in, the Hub adds `latency: true` to the `paired_lease` control frame and the viewer's open response only when both devices are enrolled and the lease allows private paths. Hub-only leases omit both flags. A host that supports only `paths` keeps the original handshake.
+
+Only a `latency: true` lease permits two concurrent multiplexed application carriers through the Hub. This allows the viewer to switch back to the Hub while a previous carrier finishes serving existing streams. A lease with `paths: true` also permits one separate `probe: true` connection. Pending joins count toward these limits. The overall per-lease and host limits still apply.
+
+On a latency-capable lease, the viewer can measure a candidate after mutual TLS. The 64-byte measurement preface contains the 32 ASCII bytes of the lease ID followed by SHA-256 over the ASCII string `dsh-rtt/1` concatenated with the original 32-byte binary lease binding. The target verifies the lease, fingerprint and measurement preface, then acknowledges with `0x01`. The viewer sends `0x00` and waits for its echo, then repeats with `0x01`. Half the total time for those two exchanges gives the mean round-trip time. Measurement alone grants no application access. Only the selected candidate sends the original 32-byte binding and waits for the normal admission acknowledgment before starting HTTP/2. The original unmeasured 64-byte admission preface remains valid.
+
+Authenticated `POST /api/v1/web/diagnostics` batches may include `route.measured` and the optional integer field `rtt_ms` (0–60,000). This field records round-trip latency separately from `elapsed_ms`, which measures the duration of an operation. The same-account diagnostics response exposes reported values in `recent`.
 
 ### Paired view renewal
 
@@ -304,7 +314,9 @@ breaking change; removing or renaming one is.
 
 A paired lease may carry the additive boolean `hub_only` in the viewer response and the target’s `paired_lease` frame. When true, the viewer uses only the encrypted Hub carrier and the target declines private LAN offers and direct carriers for that lease. An absent flag preserves negotiation with older Hubs.
 
-A VPN viewer can open a short-lived, mutually pinned TLS control stream through the existing Hub relay for its active lease. The first 32 bytes identify the lease. For a negotiation request the next 32 bytes are SHA-256 of the ASCII domain `dsh-vpn-offer/2` followed by the ordinary binary lease binding. This preface does not admit any browser traffic.
+A viewer comparing routes negotiates the VPN offer over a separate HTTP/2 stream inside the encrypted `probe: true` connection. This leaves the ordinary Hub carrier available during measurement.
+
+For the original VPN negotiation, a viewer can open a short-lived, mutually pinned TLS control stream through the existing Hub relay for its active lease. The first 32 bytes identify the lease. For a negotiation request the next 32 bytes are SHA-256 of the ASCII domain `dsh-vpn-offer/2` followed by the ordinary binary lease binding. This preface does not admit any browser traffic.
 
 The 84-byte viewer challenge consists of ASCII `DLN2`, 32 random bytes and the private target IP as ASCII padded to 48 bytes with zeroes. The host verifies the lease, viewer certificate and ownership of that address before binding port zero. It returns a 16-bit big-endian length and a JSON offer, at most 4096 bytes, containing `port`, `expires` in Unix milliseconds, `cert` and `signature`. The signature is RSA PKCS#1 v1.5 SHA-256 over the challenge followed by the port (uint16 BE) and expiry (uint64 BE). The DER certificate and signature use unpadded base64url.
 

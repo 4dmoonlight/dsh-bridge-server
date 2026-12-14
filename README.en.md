@@ -38,7 +38,7 @@ The cost: the single-tenant hub holds plaintext offline session snapshots — se
 
 ## Quickstart
 
-Requirements: macOS 13+, Node ≥ 22.5, Xcode command line tools, `zstd`
+Requirements: Apple silicon Mac, macOS 13+, Node ≥ 22.5, Xcode command line tools, `zstd`
 (`brew install zstd`).
 
 ```bash
@@ -71,7 +71,7 @@ For phone pairing, install the standalone [AI-HUB plugin](https://github.com/WNL
 
 Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh and optional system VPN, with STCP and encrypted Hub fallback. Open **连接设置 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
 
-To use a macOS split-tunnel VPN, open **跨设备 → 连接设置 → 管理 VPN 配置**, enter the target Mac’s private IP and select that profile beside the device. Automatic routing tries this VPN first and keeps ordinary Internet traffic on the existing default network. The profile can allow other applications to use the system VPN’s private subnet routes. [System VPN setup](docs/WEB-ACCESS.md#private-vpn-lan-access)
+To use a macOS split-tunnel VPN, open **跨设备 → 连接设置 → 管理 VPN 配置**, enter the target Mac’s private IP and select that profile beside the device. The selected VPN joins automatic route selection while ordinary Internet traffic stays on the default network. When both plugins and the Hub support it, automatic mode chooses the lowest measured round-trip time. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart. The profile can allow other applications to use the system VPN’s private subnet routes. [System VPN setup](docs/WEB-ACCESS.md#private-vpn-lan-access)
 
 When both Macs and the Hub support renewal, an active paired Web view renews its authorization before expiry and keeps its original tab and WebSocket. Closing the tab releases its connection after the idle grace period. Revoking a device ends its authorization immediately.
 

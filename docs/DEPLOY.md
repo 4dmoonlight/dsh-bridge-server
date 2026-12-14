@@ -174,7 +174,8 @@ It uses outbound HTTPS, without a GitHub token or incoming SSH from Actions.
 The puller validates the archive and manifest, extracts only the server
 package into a new version directory, and switches only the Hub process.
 The existing unit, Google config, TLS key and database are left in place.
-Loopback and public checks gate promotion. A failed switch restores the
+Loopback and public checks gate promotion. To allow for cold starts the puller
+tries up to 20 times, starting attempts within a 30-second window. A failed switch restores the
 previous selector, and that failed version is not retried automatically.
 The privileged puller itself is not part of these releases and does not
 self-update. Upgrade it separately as an operator. A known-good newer release

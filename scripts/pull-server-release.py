@@ -53,7 +53,7 @@ MEMBER_LIMIT = 256
 SMALL_LIMIT = 64 * 1024
 CDN = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 TIMEOUT = 5
-HEALTH_ATTEMPTS = 5
+HEALTH_ATTEMPTS = 20
 
 
 class PullError(Exception):

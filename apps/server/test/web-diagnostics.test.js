@@ -67,10 +67,20 @@ test('Web diagnostics use device authorization, account-scoped reads and safe jo
   assert.equal(db.database.prepare('SELECT count(*) AS n FROM web_diagnostics').get().n, 0);
 });
 
+test('round trips and connection setup times are distinct measurements', async t => {
+  const { upload, read } = await fixture(t);
+  const rows = [event({ event: 'route.measured', rtt_ms: 0 }), event({ rtt_ms: 37 })];
+  assert.deepEqual((await upload(rows)).json, { ok: true, inserted: 2 });
+  const { recent } = (await read('?route=tailcat')).json;
+  assert.deepEqual(recent.map(row => [row.event, row.rtt_ms, row.elapsed_ms]),
+    [['route.selected', 37, 52], ['route.measured', 0, 52]]);
+});
+
 test('diagnostic batches reject malformed or private fields atomically', async t => {
   const { journal, upload, read } = await fixture(t);
   for (const fields of [
     { token: 'private' }, { url: 'https://private.invalid' }, { connection_id: 'raw-lease' }, { elapsed_ms: -1 },
+    { rtt_ms: -1 }, { rtt_ms: 1.5 }, { rtt_ms: 60_001 }, { rtt_ms: '42' },
     { ts: 'invalid' }, { device_id: 'other' }, { reason: 'private' }, { route: 'secret' }, { event: 'message.text' },
     { constructor: 'untrusted' }, { component: 'hub' }, { id: ['0123456789abcdef01234567'] },
   ]) assert.equal((await upload([event(), event(fields)])).status, 400);
