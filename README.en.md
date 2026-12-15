@@ -71,9 +71,9 @@ For phone pairing, install the standalone [AI-HUB plugin](https://github.com/WNL
 
 Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Open **跨设备 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
 
-Before opening Web, each device shows the fastest measured route and its round-trip time. Open the dropdown for the full ranking, to retest or to choose a path for the next connection. Testing grants no browser access. Once connected, the panel shows the active path's latency and the bytes uploaded and downloaded. Diagnostics total the past 24 hours of traffic reported by devices on the same Google account.
+Before opening Web, each device shows the recommended route and its round-trip time. Open the dropdown for the full ranking, to retest or to choose a path for the next connection. Testing grants no browser access. Once connected, the panel shows the active path's latency and the bytes uploaded and downloaded. Diagnostics total the past 24 hours of traffic reported by devices on the same Google account.
 
-When both plugins and the Hub support it, automatic mode chooses the lowest measured round-trip time. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart.
+Automatic mode favors confirmed direct paths, then paths of unknown type, with relays as backup. It selects the lowest RTT within a group. Updated peers use the median of three round trips. Older peers retain the two-sample average. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart.
 
 When both Macs and the Hub support renewal, an active paired Web view renews its authorization before expiry and keeps its original tab and WebSocket. Closing the tab releases its connection after the idle grace period. Revoking a device ends its authorization immediately.
 

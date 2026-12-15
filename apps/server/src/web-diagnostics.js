@@ -18,6 +18,7 @@ const reasons = new Set([
 const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const bytes = value => count(value) && value <= 2 ** 40;
+const rtt = value => count(value) && value <= 60_000;
 const fields = {
   id: validId, connection_id: validId, event: value => events.has(value),
   ts: value => typeof value === 'string' && value.length === 24 &&
@@ -26,7 +27,8 @@ const fields = {
   route: value => routes.has(value), reason: value => reasons.has(value),
   http_status: value => Number.isInteger(value) && value >= 100 && value <= 599,
   feed: value => value === 'presence' || value === 'sidebar',
-  rtt_ms: value => count(value) && value <= 60_000,
+  path_kind: value => value === 'direct' || value === 'relay' || value === 'unknown',
+  rtt_ms: rtt, rtt_spread_ms: rtt, rtt_samples: value => value === 2 || value === 3,
   upload_bytes: bytes, download_bytes: bytes,
   elapsed_ms: count, retry_ms: count, cursor_seq: count, changed_rows: count, consecutive_failures: count,
 };
@@ -40,6 +42,10 @@ function validateBatch(body) {
   for (const row of body.events) {
     if (!row || typeof row !== 'object' || Array.isArray(row) || !row.id || !row.ts || !row.event ||
         Object.entries(row).some(([key, value]) => !Object.hasOwn(fields, key) || !fields[key](value))) {
+      throw new HttpError(400, 'invalid_diagnostics');
+    }
+    if (row.event !== 'route.measured' && (row.rtt_samples !== undefined || row.rtt_spread_ms !== undefined ||
+        (row.path_kind !== undefined && row.event !== 'route.selected'))) {
       throw new HttpError(400, 'invalid_diagnostics');
     }
     const { upload_bytes: up, download_bytes: down } = row;

@@ -39,7 +39,7 @@ test('Web diagnostics use device authorization, account-scoped reads and safe jo
   const presence = (token, diagnostics) => call(hub.url, '/api/v1/web/presence', {
     token, method: 'POST', body: { device_name: 'private-device-name', web_url: null, diagnostics },
   });
-  assert.deepEqual((await presence(owner.token, true)).json, { ok: true, diagnostics: true, traffic: true });
+  assert.deepEqual((await presence(owner.token, true)).json, { ok: true, diagnostics: true, traffic: true, path_info: true });
   assert.deepEqual((await presence(owner.token)).json, { ok: true });
   assert.deepEqual((await presence(legacy, true)).json, { ok: true });
   const rows = [event(), event({ route: 'xtcp', reason: 'timeout', event: 'route.failed' }), event({ elapsed_ms: 64 })];
@@ -77,6 +77,41 @@ test('round trips and connection setup times are distinct measurements', async t
   const { recent } = (await read('?route=tailcat')).json;
   assert.deepEqual(recent.map(row => [row.event, row.rtt_ms, row.elapsed_ms]),
     [['route.selected', 37, 52], ['route.measured', 0, 52]]);
+});
+
+test('path kind and sample statistics remain optional and scoped to route events', async t => {
+  const { upload, read, journal } = await fixture(t);
+  const rows = [
+    event({ event: 'route.measured', path_kind: 'direct', rtt_ms: 42, rtt_samples: 3, rtt_spread_ms: 7 }),
+    event({ event: 'route.measured', path_kind: 'relay', rtt_ms: 91, rtt_samples: 2, rtt_spread_ms: 0 }),
+    event({ path_kind: 'unknown' }), event({ path_kind: 'direct' }), event({ event: 'route.measured', rtt_ms: 11 }),
+  ];
+  assert.deepEqual((await upload(rows)).json, { ok: true, inserted: rows.length });
+  const { recent } = (await read()).json;
+  assert.deepEqual(recent, journal.map(JSON.parse).reverse());
+  assert.deepEqual(recent.map(row => [row.path_kind, row.rtt_samples, row.rtt_spread_ms]), [
+    [undefined, undefined, undefined], ['direct', undefined, undefined], ['unknown', undefined, undefined],
+    ['relay', 2, 0], ['direct', 3, 7],
+  ]);
+});
+
+test('diagnostics reject ICE details, non-enum path kinds and invalid RTT statistics atomically', async t => {
+  const { upload, read, journal } = await fixture(t);
+  const measured = fields => event({ event: 'route.measured', route: 'webrtc', rtt_ms: 40, ...fields });
+  for (const bad of [
+    ...['p2p', '192.0.2.1', null, ['relay']].map(path_kind => measured({ path_kind })),
+    ...['3', 0, 1, 4, 2.5, null].map(rtt_samples => measured({ rtt_samples })),
+    ...[-1, 60_001, '9', 1.5, null].map(rtt_spread_ms => measured({ rtt_spread_ms })),
+    ...['ip', 'key', 'sdp', 'local_type', 'remote_type', 'ice'].map(k => measured({ [k]: 'fixture' })),
+    event({ rtt_samples: 3 }), event({ rtt_spread_ms: 0 }), event({ event: 'route.start', path_kind: 'unknown' }),
+    traffic({ path_kind: 'relay' }), event({ event: 'route.failed', rtt_samples: 2 }),
+  ]) {
+    const response = await upload([measured({ path_kind: 'direct' }), bad]);
+    assert.equal(response.status, 400);
+    assert.equal(response.json.error.code, 'invalid_diagnostics');
+  }
+  assert.deepEqual((await read()).json.recent, []);
+  assert.deepEqual(journal, []);
 });
 
 test('traffic sums the full filtered history once per event, including rows outside the recent list', async t => {

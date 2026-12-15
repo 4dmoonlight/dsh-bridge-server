@@ -74,7 +74,7 @@ export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_
       }
       sendJson(res, 200, {
         ok: true,
-        ...(body.diagnostics === true && db.findGoogleSubject(deviceId) && { diagnostics: true, traffic: true }),
+        ...(body.diagnostics === true && db.findGoogleSubject(deviceId) && { diagnostics: true, traffic: true, path_info: true }),
       });
     }],
     ['POST /diagnostics', async (req, res, token) => {

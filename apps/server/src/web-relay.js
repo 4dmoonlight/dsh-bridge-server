@@ -329,6 +329,8 @@ export class WebRelay {
     const body = await readJson(req, this.bodyLimit);
     if (this.closed) throw new HttpError(503, 'server_closed');
     identity = this.#authorize(token);
+    const samples = url.searchParams.getAll('samples');
+    const requestThree = samples.length === 1 && samples[0] === '3';
     if (ping || preview) {
       if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.device_id)) {
         throw new HttpError(400, 'invalid_device_id');
@@ -338,7 +340,9 @@ export class WebRelay {
       // binding. No listener or browser grant exists for this random digest.
       const authority = randomBytes(16).toString('hex') + '.dsh-relay.localhost:' + randomInt(49152, 65536);
       const grantHash = randomBytes(32).toString('base64url');
-      return sendJson(res, 200, this.#openLease(identity, body.device_id, authority, grantHash, { paired: true, preview: true }));
+      return sendJson(res, 200, this.#openLease(identity, body.device_id, authority, grantHash, {
+        paired: true, preview: true, requestThree,
+      }));
     }
     if (settings) {
       if (!hasKeys(body, 'route', 'revision') || !['auto', 'hub'].includes(body.route) ||
@@ -355,7 +359,9 @@ export class WebRelay {
           }
         }
       }
-      return sendJson(res, 200, { enrolled: true, lease_renewal: true, paths: true, latency: true, stcp: this.stcp?.host(identity.device_id) });
+      return sendJson(res, 200, {
+        enrolled: true, lease_renewal: true, paths: true, latency: true, rtt_samples: 3, stcp: this.stcp?.host(identity.device_id),
+      });
     }
     if (revoke) {
       if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || body.device_id === identity.device_id) throw new HttpError(400, 'invalid_device_id');
@@ -394,7 +400,7 @@ export class WebRelay {
     validateLeaseFields(body.device_id, body.authority, body.grant_hash);
     return sendJson(res, 200, await this.#openLease(identity, body.device_id, body.authority, body.grant_hash, {
       paired, requestProof: url.searchParams.get('route_proof') === '1', requestRenewal: url.searchParams.get('renew') === '1',
-      localRouting: paired && url.searchParams.get('routing') === 'local',
+      localRouting: paired && url.searchParams.get('routing') === 'local', requestThree,
     }));
   }
 
@@ -491,7 +497,7 @@ export class WebRelay {
   }
 
   #openLease(viewer, deviceId, authority, grantHash, {
-    paired = false, requestProof = false, requestRenewal = false, localRouting = false, preview = false,
+    paired = false, requestProof = false, requestRenewal = false, localRouting = false, preview = false, requestThree = false,
   } = {}) {
     if (!preview && ((!viewer.portal && deviceId === viewer.device_id) || this.db.findGoogleSubject(deviceId) !== viewer.subject_hash)) {
       throw new HttpError(404, 'device_not_found');
@@ -528,19 +534,23 @@ export class WebRelay {
       this.db.connectionSettings(viewer.subject_hash).route === 'hub');
     lease.paths = Boolean(host.conn.paths && viewerKeyInfo && targetKey && !hubOnly);
     lease.latency = lease.paths && host.conn.latency;
+    // Both ends must agree on the exact number of echoes before the TLS admission proof.
+    // Omission preserves the original two-echo handshake with either legacy peer.
+    const sampling = lease.latency && requestThree && host.conn.threeSamples ? { rtt_samples: 3 } : {};
     lease.renewable = Boolean(!preview && requestRenewal && paired && host.conn.leaseRenewal && viewerKeyInfo && targetKey);
     if (lease.renewable) lease.viewerFingerprint = viewerKeyInfo.fingerprint;
     if (paired && !host.conn.send({ type: 'paired_lease', ...(proof && { route_challenge: true }), lease_id: lease.id, viewer_id: viewer.device_id,
       ...(preview && { preview: true }),
       ...(lease.paths && { paths: true }),
-      ...(lease.latency && { latency: true }),
+      ...(lease.latency && { latency: true }), ...sampling,
       ...(lease.renewable && { renewable: true }),
       ...(viewerKeyInfo && targetKey && { viewer_fingerprint: viewerKeyInfo.fingerprint, hub_only: hubOnly }),
       authority, grant_hash: grantHash, expires_at: lease.expiresAt })) {
       this.#closeLease(lease, 'host_closed');
       throw new HttpError(503, 'host_closed');
     }
-    const reply = { ...(paired && { paired: true }), lease_id: lease.id, fingerprint: host.fingerprint, expires_at: lease.expiresAt, ...(host.conn.mux && { mux: true }) };
+    const reply = { ...(paired && { paired: true }), lease_id: lease.id, fingerprint: host.fingerprint,
+      expires_at: lease.expiresAt, ...(host.conn.mux && { mux: true }), ...sampling };
     if (preview) Object.assign(reply, { preview: true, authority, grant_hash: grantHash });
     if (lease.renewable) reply.renewable = true;
     if (viewerKeyInfo && targetKey) {
@@ -667,13 +677,15 @@ export class WebRelay {
     conn.stcp = paired && message.stcp === true;
     conn.paths = paired && message.paths === true;
     conn.latency = conn.paths && message.latency === true;
+    conn.threeSamples = conn.latency && message.rtt_samples === 3;
     conn.probe = mode === 'viewer' && mux && message.probe === true;
     conn.leaseRenewal = paired && message.lease_renewal === true;
     const routeProofs = paired && message.route_proofs === true;
     if (typeof mode !== 'string' || !Object.hasOwn(fields, mode) || !hasKeys(message, 'type', 'token', fields[mode],
       ...(portalAccess ? ['portal_access'] : []), ...(mux ? ['mux'] : []), ...(paired ? ['paired'] : []), ...(routeProofs ? ['route_proofs'] : []), ...(conn.stcp ? ['stcp'] : []),
       ...(conn.accountEvents ? ['account_events'] : []), ...(conn.leaseRenewal ? ['lease_renewal'] : []),
-      ...(conn.paths ? ['paths'] : []), ...(conn.latency ? ['latency'] : []), ...(conn.probe ? ['probe'] : []))) {
+      ...(conn.paths ? ['paths'] : []), ...(conn.latency ? ['latency'] : []),
+      ...(conn.threeSamples ? ['rtt_samples'] : []), ...(conn.probe ? ['probe'] : []))) {
       return conn.close(1008, 'invalid_auth');
     }
     conn.mux = mux;

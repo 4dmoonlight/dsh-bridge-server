@@ -12,7 +12,7 @@ With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment,
 
 Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. The plugin refreshes the device directory on sign-in, startup, panel refresh and each 25-second presence update. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
 
-In the local panel, open the dropdown next to a device to see the fastest measured round trip, compare results, retest or choose a route for the next connection. The viewing browser saves this choice per device. Automatic routing compares on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Selecting Hub restricts the next Web connection to that relay. Other manual preferences allow fallback.
+In the local panel, open the dropdown next to a device to see the recommended route and its measured round trip, compare results, retest or choose a route for the next connection. The viewing browser saves this choice per device. Automatic routing compares on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Selecting Hub restricts the next Web connection to that relay. Other manual preferences allow fallback.
 
 The viewing Mac shares a fresh comparison with the initial automatic connection. It compares again every ten minutes while connected. An unstable network triggers an early check. Each new check must start more than 60 seconds after the previous one. An early request inside that interval waits.
 
@@ -22,7 +22,13 @@ New plugins use local preferences without changing the stored account setting fo
 
 ### Before connecting
 
-From plugin 0.5.5 and Hub 0.2.9, the panel requests a short-lived measurement lease for online, paired, ready devices. It compares the average of two authenticated round trips per candidate in parallel, excluding helper startup and negotiation. The viewer closes these channels without requesting browser access. The dropdown sorts before rounding, and a dash means no valid measurement. A legacy Hub or target may only support the older control WebSocket ping, identified as via Hub. Failed previews leave Open Web available. Connected devices show actual path latency.
+From plugin 0.5.5 and Hub 0.2.9, the panel requests a short-lived measurement lease for online, paired, ready devices. It compares authenticated round trips per candidate in parallel, excluding helper startup and negotiation. Two plugins at version 0.5.6 or later and Hub 0.2.10 or later use the median of three samples. Older combinations use the mean of two. The viewer closes these channels without requesting browser access. The dropdown sorts before rounding, and a dash means no valid measurement. A legacy Hub or target may only support the older control WebSocket ping, identified as via Hub. Failed previews leave Open Web available. Connected devices show actual path latency.
+
+### How the viewer chooses a route
+
+The viewer tries confirmed direct paths first, then paths with insufficient evidence, then known relays. Within each group it uses unrounded RTT. A cached path is checked again on connection. The menu sorts by RTT, so the recommendation can differ from the fastest result. Manual preferences take precedence. Signaling, previews, accounting and control messages can still use the Hub when the application data uses a direct path.
+
+For WebRTC the helper checks the selected ICE candidate pair at data channel open. Either relay candidate indicates TURN. If both types are known and neither uses TURN, the channel is direct at the ICE layer. The separate ICE RTT shown where available comes from a connectivity check. XTCP requires evidence of a successful UDP hole punch in the dedicated visitor and an authenticated TLS channel. A missing signal leaves the path unconfirmed. The UI does not infer physical routing, the presence of intermediate networks or an ongoing guarantee from a setup-time sample. Tailcat and iroh have no direct-path evidence in this version.
 
 ### Encrypted path negotiation
 

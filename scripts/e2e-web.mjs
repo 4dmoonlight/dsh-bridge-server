@@ -689,7 +689,11 @@ try {
     const ready = ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id);
     assert.deepEqual(ready.routes, routes);
     assert.ok(!ready.route);
-    expectedRoute = routes[0].route;
+    assert.ok(routes.every(r => r.rtt_samples === 3 && r.rtt_spread_ms >= 0));
+    assert.equal(routes.find(r => r.route === 'hub').path_kind, 'relay');
+    const direct = routes.find(r => r.path_kind === 'direct');
+    expectedRoute = results[0].recommended_route;
+    assert.equal(expectedRoute, (direct || routes.find(r => r.path_kind === 'unknown') || routes[0]).route);
     console.log('Preflight routes', routes);
   }
   const entry = new URL(ok(await api(a, aCookie, '/open', target)).entry_url);
@@ -734,6 +738,11 @@ try {
   const context = ok(await http(view, viewContext, { cookie: browserCookie }));
   assert.equal(context.view, 'remote');
   assert.equal(context.route, expectedRoute);
+  if (testPath === 'auto') {
+    assert.ok(['relay', 'unknown', 'direct'].includes(context.path_kind));
+    assert.equal(ok(await api(a, aCookie, '/status')).devices.find(d =>
+      d.device_id === target.device_id).diagnostics.path_kind, context.path_kind);
+  }
   if (!legacyMode) {
     const targetUpdate = ok(await api(b, bCookie, '/status')).plugin_update;
     const viewerUpdate = ok(await api(a, aCookie, '/status')).plugin_update;

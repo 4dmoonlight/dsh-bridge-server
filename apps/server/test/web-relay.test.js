@@ -104,9 +104,18 @@ test('latency leases allow one probe and a replacement carrier while the previou
 test('latency requires a paired path-capable host and is never a viewer registration flag', async t => {
   const h = await fixture(t);
   const host = { type: 'host', token: h.target.token, fingerprint: FINGERPRINT, mux: true, paired: true };
+  const enrollment = await call(h.url, PATH + '/enroll', {
+    method: 'POST', token: h.target.token, body: { fingerprint: FINGERPRINT },
+  });
+  assert.equal(enrollment.status, 200);
+  assert.equal(enrollment.json.rtt_samples, 3);
   for (const frame of [
     { ...host, latency: true },
     { ...host, paths: true, latency: 'true' },
+    { ...host, paths: true, rtt_samples: 3 },
+    { ...host, paths: true, latency: true, rtt_samples: '3' },
+    { ...host, paths: true, latency: true, rtt_samples: 2 },
+    { type: 'viewer', token: h.owner.token, mux: true, lease_id: 'x'.repeat(32), rtt_samples: 3 },
     { type: 'viewer', token: h.owner.token, mux: true, lease_id: 'x'.repeat(32), latency: true },
   ]) {
     const socket = await ws(h);

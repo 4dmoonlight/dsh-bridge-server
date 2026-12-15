@@ -106,6 +106,36 @@ test('configured discovery supports preview and local routing without changing l
   assert.deepEqual((await list('?config=1')).connection_settings, saved);
 });
 
+test('both peers must opt into three echoes on previews and ordinary latency leases', async t => {
+  const f = await fixture(t);
+  let host = await f.host();
+  async function check(request, expected) {
+    const response = await request;
+    assert.equal(response.status, 200);
+    const frame = await host.nextJson();
+    assert.equal(frame.type, 'paired_lease');
+    assert.equal(frame.lease_id, response.json.lease_id);
+    for (const item of [response.json, frame]) {
+      assert.equal(item.rtt_samples, expected);
+      if (expected) assert.equal(item.latency, true);
+    }
+  }
+  const preview = viewer => f.post('/preview?samples=3', { device_id: f.target.device_id }, viewer);
+  await check(preview(f.viewer));
+  await check(f.open('?renew=1&routing=local&samples=3'));
+  host = await f.host({ paths: true, latency: true, rtt_samples: 3 });
+  await check(f.preview(f.sibling));
+  const other = f.create('Enrolled viewer');
+  f.web.enrollKey(other.device_id, 'd'.repeat(64));
+  await check(preview(other), 3);
+  await check(f.open('?renew=1&routing=local'));
+  await check(f.open('?samples=4'));
+  await check(f.open('?samples=3&samples=2'));
+  await check(f.open('?renew=1&routing=local&samples=3'), 3);
+  await f.post('/settings', { route: 'hub', revision: 0 });
+  await check(f.open('?samples=3'));
+});
+
 test('preview requires an enrolled, same-account, paired and online host with latency support', async t => {
   const f = await fixture(t);
   rejected(await f.preview(null), 401, 'unauthorized');
