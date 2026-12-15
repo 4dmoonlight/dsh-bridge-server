@@ -53,9 +53,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Verify macOS VPN sockets and default network routing
+      - name: Verify macOS routing and traffic accounting
         working-directory: packages/dsh-cross-device
-        run: node --test test/system-vpn-*.test.js test/vpn*.test.js
+        run: node --test test/peer-paths.test.js test/route-latency.test.js test/traffic.test.js
       - name: Exercise live session fetch and offline fallback
         run: |
           export DSH_SESSIONS_DIR="$RUNNER_TEMP/dsh-sessions"

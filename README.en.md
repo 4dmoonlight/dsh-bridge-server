@@ -69,9 +69,11 @@ The Cross-device panel shows the running plugin version and the latest version p
 
 For phone pairing, install the standalone [AI-HUB plugin](https://github.com/WNLUO/dsh-mobile-plugin) and use its own pairing panel.
 
-Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh and optional system VPN, with STCP and encrypted Hub fallback. Open **连接设置 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
+Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Open **跨设备 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
 
-To use a macOS split-tunnel VPN, open **跨设备 → 连接设置 → 管理 VPN 配置**, enter the target Mac’s private IP and select that profile beside the device. The selected VPN joins automatic route selection while ordinary Internet traffic stays on the default network. When both plugins and the Hub support it, automatic mode chooses the lowest measured round-trip time. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart. The profile can allow other applications to use the system VPN’s private subnet routes. [System VPN setup](docs/WEB-ACCESS.md#private-vpn-lan-access)
+Before opening Web, the device list shows the round trip to the target through the Hub without creating a remote access lease. Once connected, it shows the active path's latency and the bytes uploaded and downloaded. Diagnostics total the past 24 hours of traffic reported by devices on the same Google account.
+
+When both plugins and the Hub support it, automatic mode chooses the lowest measured round-trip time. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart.
 
 When both Macs and the Hub support renewal, an active paired Web view renews its authorization before expiry and keeps its original tab and WebSocket. Closing the tab releases its connection after the idle grace period. Revoking a device ends its authorization immediately.
 
@@ -134,7 +136,7 @@ DSH_BRIDGE_TEST_PATH=lan node scripts/e2e-web.mjs   # verify LAN access and diag
 ## Limits
 
 - Legacy session sync does not transfer terminals, files, attachments or model
-  settings. Remote DSH Web uses the capabilities DSH provides; paired Mac Web traffic uses end-to-end encryption over the system VPN, automatic FRP or the Hub.
+  settings. Remote DSH Web uses the capabilities DSH provides; paired Mac Web traffic uses end-to-end encryption over LAN, automatic FRP or the Hub.
 - Session sync is single-tenant: every valid sync token reads every stored
   session. Web-device credentials do not grant this access.
 - Session-sync snapshots are stored in plaintext (2000 messages

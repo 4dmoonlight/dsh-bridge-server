@@ -72,7 +72,10 @@ export function createWebApi({ db, instanceToken, stateHistory, bodyLimit = WEB_
       if (db.publishPresence(deviceId, requiredString(body, 'device_name'), webOrigin(body.web_url))) {
         stateHistory?.touch(db.findGoogleSubject(deviceId), deviceId);
       }
-      sendJson(res, 200, { ok: true, ...(body.diagnostics === true && db.findGoogleSubject(deviceId) && { diagnostics: true }) });
+      sendJson(res, 200, {
+        ok: true,
+        ...(body.diagnostics === true && db.findGoogleSubject(deviceId) && { diagnostics: true, traffic: true }),
+      });
     }],
     ['POST /diagnostics', async (req, res, token) => {
       const deviceId = requireWeb(token);

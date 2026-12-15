@@ -1,5 +1,5 @@
 import { binaryCarrier, receiveBinary } from './relay-mux.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Duplex } from 'node:stream';
 import { HttpError, randomId, readJson, sendJson } from './util.js';
 import { bearerOf } from './web-api.js';
@@ -20,6 +20,10 @@ const MAX_UNAUTHENTICATED = 64;
 const OPEN_WINDOW = 60_000;
 const OPEN_LIMIT = 30;
 const GLOBAL_OPEN_LIMIT = 512;
+const PING_WINDOW_MS = 60_000;
+const PING_TIMEOUT_MS = 2500;
+const VIEWER_PING_LIMIT = 128;
+const GLOBAL_PING_LIMIT = 2048;
 const MAX_B64_CHUNK = 4 * Math.ceil(MAX_CHUNK_BYTES / 3);
 const BASE64_CHUNK = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
 
@@ -215,6 +219,7 @@ export class WebRelay {
     this.leases = new Map();
     this.pending = new Map();
     this.openAttempts = [];
+    this.pingAttempts = [];
     this.closed = false;
   }
 
@@ -237,15 +242,74 @@ export class WebRelay {
     return identity;
   }
 
+  #pingHost(viewer, deviceId) {
+    if (viewer.device_id === deviceId || this.db.findGoogleSubject(deviceId) !== viewer.subject_hash) {
+      throw new HttpError(404, 'device_not_found');
+    }
+    const peer = this.db.findPeer(viewer.device_id, deviceId);
+    if (!peer) throw new HttpError(404, 'device_not_found');
+    if (peer.status !== 'online') throw new HttpError(409, 'device_offline');
+    const host = this.#activeHost(deviceId, viewer.subject_hash);
+    if (!host) throw new HttpError(409, 'web_not_enabled');
+    if (!host.conn.paired || !this.db.deviceKey(viewer.device_id) ||
+        this.db.deviceKey(deviceId)?.fingerprint !== host.fingerprint) {
+      throw new HttpError(409, 'paired_plugin_required');
+    }
+    return host;
+  }
+
+  // The viewer times the complete HTTP → target WS → HTTP round trip.
+  // This never creates a lease, forwards a command or uses a browser grant.
+  async #ping(viewer, token, body, res) {
+    if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.device_id)) {
+      throw new HttpError(400, 'invalid_device_id');
+    }
+    const target = body.device_id;
+    const host = this.#pingHost(viewer, target);
+    const now = performance.now();
+    this.pingAttempts = this.pingAttempts.filter(a => now - a.at <= PING_WINDOW_MS);
+    const recent = this.pingAttempts.filter(a => a.viewer === viewer.device_id);
+    if (host.ping || this.pingAttempts.length >= GLOBAL_PING_LIMIT || recent.length >= VIEWER_PING_LIMIT ||
+        recent.some(a => a.target === target)) throw new HttpError(429, 'rate_limited');
+
+    const nonce = randomBytes(16);
+    if (res.destroyed) return;
+    if (!host.conn.tryPing(nonce)) throw new HttpError(503, 'relay_unavailable');
+    this.pingAttempts.push({ viewer: viewer.device_id, target, at: now });
+    await new Promise((resolve, reject) => {
+      function finish(error) {
+        clearTimeout(timer);
+        res.off('close', cancel);
+        host.ping = null;
+        if (error) reject(error);
+        else resolve();
+      }
+      const cancel = () => finish();
+      const timeout = () => finish(new HttpError(504, 'ping_timeout'));
+      const timer = after(PING_TIMEOUT_MS, timeout);
+      host.ping = { viewer: viewer.device_id, finish, pong(payload) {
+        if (nonce.equals(payload)) {
+          if (performance.now() - now >= PING_TIMEOUT_MS) timeout();
+          else finish();
+        }
+      } };
+      res.once('close', cancel);
+    });
+    if (res.destroyed) return;
+    if (this.closed || this.#pingHost(this.#authorize(token), target) !== host) throw new HttpError(409, 'host_closed');
+    return sendJson(res, 200, { ok: true });
+  }
+
   async handleHttp(req, res, url) {
     const list = req.method === 'GET' && url.pathname === RELAY_PATH + '/devices';
+    const ping = req.method === 'POST' && url.pathname === RELAY_PATH + '/ping';
     const open = req.method === 'POST' && url.pathname === RELAY_PATH + '/open';
     const renew = req.method === 'POST' && url.pathname === RELAY_PATH + '/renew';
     const close = req.method === 'POST' && url.pathname === RELAY_PATH + '/close';
     const enroll = req.method === 'POST' && url.pathname === RELAY_PATH + '/enroll';
     const revoke = req.method === 'POST' && url.pathname === RELAY_PATH + '/revoke';
     const settings = req.method === 'POST' && url.pathname === RELAY_PATH + '/settings';
-    if (!settings && !list && !open && !renew && !close && !enroll && !revoke) throw new HttpError(404, 'not_found');
+    if (!settings && !list && !ping && !open && !renew && !close && !enroll && !revoke) throw new HttpError(404, 'not_found');
     if (url.searchParams.has('token') || url.searchParams.has('access_token')) throw new HttpError(401, 'unauthorized');
     if (this.closed) throw new HttpError(503, 'server_closed');
     const token = bearerOf(req);
@@ -257,13 +321,14 @@ export class WebRelay {
       return sendJson(res, 200, {
         ...(url.searchParams.has('since') && this.stateHistory ?
           this.stateHistory.read(identity.subject_hash, url.searchParams.get('since'), devices) : { devices }),
-        ...(url.searchParams.get('config') === '1' && { connection_settings: this.db.connectionSettings(identity.subject_hash) }),
+        ...(url.searchParams.get('config') === '1' && { ping: true, connection_settings: this.db.connectionSettings(identity.subject_hash) }),
         control_ready: Boolean(this.#activeHost(identity.device_id, identity.subject_hash)),
       });
     }
     const body = await readJson(req, this.bodyLimit);
     if (this.closed) throw new HttpError(503, 'server_closed');
     identity = this.#authorize(token);
+    if (ping) return this.#ping(identity, token, body, res);
     if (settings) {
       if (!hasKeys(body, 'route', 'revision') || !['auto', 'hub'].includes(body.route) ||
           !Number.isSafeInteger(body.revision) || body.revision < 0) throw new HttpError(400, 'invalid_settings');
@@ -285,6 +350,9 @@ export class WebRelay {
       if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || body.device_id === identity.device_id) throw new HttpError(400, 'invalid_device_id');
       if (!this.db.revokeDevice(identity.subject_hash, body.device_id)) throw new HttpError(404, 'device_not_found');
       this.hosts.get(body.device_id)?.conn.close(1008, 'device_revoked');
+      for (const host of this.hosts.values()) {
+        if (host.ping?.viewer === body.device_id) host.ping.finish(new HttpError(401, 'unauthorized'));
+      }
       for (const lease of this.leases.values()) {
         if (lease.viewer.device_id === body.device_id || lease.host.identity.device_id === body.device_id) this.#closeLease(lease, 'device_revoked');
       }
@@ -510,6 +578,7 @@ export class WebRelay {
     if (!acceptHandshake(req, socket, { strictKey: true })) return true;
     const conn = new RelaySocket(socket, {
       onMessage: (c, m) => this.#message(c, m),
+      onPong: (c, payload) => c.host?.ping?.pong(payload),
       onClose: (c) => this.#socketClosed(c),
       onDispose: (c) => this.#socketDisposed(c),
     });
@@ -779,6 +848,7 @@ export class WebRelay {
     this.unauthenticated.delete(conn);
     if (conn.host) {
       const { host } = conn;
+      host.ping?.finish(new HttpError(409, 'host_closed'));
       this.#log('host.disconnected', host);
       this.stateHistory?.touch(host.identity.subject_hash, host.identity.device_id);
       if (this.hosts.get(host.identity.device_id) === host) this.hosts.delete(host.identity.device_id);
@@ -820,5 +890,6 @@ export class WebRelay {
     this.#stopHeartbeat();
     for (const conn of this.sockets) conn.terminate();
     this.openAttempts = [];
+    this.pingAttempts = [];
   }
 }

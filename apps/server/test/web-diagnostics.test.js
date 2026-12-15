@@ -10,6 +10,7 @@ const event = (fields = {}) => ({
   id: randomBytes(12).toString('hex'), ts, event: 'route.selected', route: 'tailcat',
   connection_id: connectionId, elapsed_ms: 52, ...fields,
 });
+const traffic = (fields = {}) => event({ event: 'route.traffic', upload_bytes: 5, download_bytes: 7, ...fields });
 
 async function fixture(t) {
   const journal = [];
@@ -35,10 +36,12 @@ test('Web diagnostics use device authorization, account-scoped reads and safe jo
     assert.equal((await read('', token)).status, status);
     assert.equal((await call(hub.url, endpoint, { method: 'POST', token, body: { events: [event()] } })).status, status);
   }
-  const presence = await call(hub.url, '/api/v1/web/presence', {
-    token: owner.token, method: 'POST', body: { device_name: 'private-device-name', web_url: null, diagnostics: true },
+  const presence = (token, diagnostics) => call(hub.url, '/api/v1/web/presence', {
+    token, method: 'POST', body: { device_name: 'private-device-name', web_url: null, diagnostics },
   });
-  assert.deepEqual(presence.json, { ok: true, diagnostics: true });
+  assert.deepEqual((await presence(owner.token, true)).json, { ok: true, diagnostics: true, traffic: true });
+  assert.deepEqual((await presence(owner.token)).json, { ok: true });
+  assert.deepEqual((await presence(legacy, true)).json, { ok: true });
   const rows = [event(), event({ route: 'xtcp', reason: 'timeout', event: 'route.failed' }), event({ elapsed_ms: 64 })];
   assert.deepEqual((await upload(rows)).json, { ok: true, inserted: 3 });
   assert.deepEqual((await upload(rows)).json, { ok: true, inserted: 0 });
@@ -74,6 +77,66 @@ test('round trips and connection setup times are distinct measurements', async t
   const { recent } = (await read('?route=tailcat')).json;
   assert.deepEqual(recent.map(row => [row.event, row.rtt_ms, row.elapsed_ms]),
     [['route.selected', 37, 52], ['route.measured', 0, 52]]);
+});
+
+test('traffic sums the full filtered history once per event, including rows outside the recent list', async t => {
+  const { hub, owner, upload, read, signIn, advance } = await fixture(t);
+  const same = signIn('fixture-group');
+  const other = signIn('another-group');
+  const totals = async (query = '', token) => (await read(query, token)).json.traffic;
+  const none = { upload_bytes: 0, download_bytes: 0 };
+  assert.deepEqual(await totals(), none);
+  const first = [traffic({ upload_bytes: 0, download_bytes: 300 })];
+  assert.equal((await upload(first)).json.inserted, 1);
+  assert.equal((await upload(first)).json.inserted, 0);
+  advance(2 * 3_600_000);
+  for (let i = 0; i < 7; i++) {
+    assert.equal((await upload(Array.from({ length: 16 }, () => traffic()))).json.inserted, 16);
+  }
+  const second = traffic({ route: 'iroh', connection_id: 'f'.repeat(24), upload_bytes: 100, download_bytes: 0 });
+  assert.equal((await call(hub.url, endpoint, {
+    token: same.token, method: 'POST', body: { events: [second, event()] },
+  })).json.inserted, 2);
+  const report = (await read()).json;
+  assert.equal(report.recent.length, 100);
+  assert.deepEqual(report.traffic, { upload_bytes: 660, download_bytes: 1084 });
+  assert.deepEqual(await totals('', same.token), report.traffic);
+  assert.deepEqual(await totals('', other.token), none);
+  assert.deepEqual(await totals('?device_id=' + owner.device_id), { upload_bytes: 560, download_bytes: 1084 });
+  assert.deepEqual(await totals('?hours=1&route=tailcat'), { upload_bytes: 560, download_bytes: 784 });
+  assert.deepEqual(await totals('?connection_id=' + second.connection_id), { upload_bytes: 100, download_bytes: 0 });
+  assert.deepEqual(await totals('?route=iroh&connection_id=' + connectionId), none);
+});
+
+test('traffic totals stay within the safe integer range in each direction', async t => {
+  const { db, upload, read } = await fixture(t);
+  assert.equal((await upload([traffic({ upload_bytes: 2 ** 40, download_bytes: 1 })])).status, 200);
+  // Build a large retained fixture without sending thousands of HTTP requests.
+  db.database.exec(`
+    WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<8191)
+    INSERT INTO web_diagnostics (device_id, event_id, received_at, payload)
+    SELECT device_id, printf('%024x', n), received_at, json_set(payload, '$.id', printf('%024x', n))
+      FROM web_diagnostics, seq
+  `);
+  assert.deepEqual((await read()).json.traffic, { upload_bytes: Number.MAX_SAFE_INTEGER, download_bytes: 8192 });
+});
+
+test('only complete, positive traffic deltas on a named connection and route are accepted', async t => {
+  const { journal, read, upload } = await fixture(t);
+  for (const bad of [
+    event({ upload_bytes: 3 }), event({ download_bytes: 0 }),
+    traffic({ connection_id: undefined }), traffic({ route: undefined }),
+    traffic({ upload_bytes: undefined }), traffic({ download_bytes: undefined }),
+    traffic({ upload_bytes: 0, download_bytes: 0 }), traffic({ upload_bytes: -1 }),
+    traffic({ download_bytes: 1.25 }), traffic({ upload_bytes: '7' }), traffic({ download_bytes: null }),
+    traffic({ upload_bytes: 2 ** 40 + 1 }), traffic({ download_bytes: 2 ** 40 + 1 }),
+  ]) {
+    const response = await upload([traffic(), bad]);
+    assert.equal(response.status, 400);
+    assert.equal(response.json.error.code, 'invalid_diagnostics');
+  }
+  assert.deepEqual((await read()).json.recent, []);
+  assert.deepEqual(journal, []);
 });
 
 test('diagnostic batches reject malformed or private fields atomically', async t => {

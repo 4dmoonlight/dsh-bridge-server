@@ -12,7 +12,7 @@ With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment,
 
 Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. At sign-in, startup and each 25-second presence update the plugin fetches its same-account device directory and connection preference. Opening the panel also refreshes these values. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
 
-The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. With an updated Hub and both plugins updated, automatic routing chooses the lowest measured round-trip time among available paths. Candidates include the assigned system VPN, on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Choose **不使用 VPN** on the device to exclude its VPN.
+The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. With an updated Hub and both plugins updated, automatic routing chooses the lowest measured round-trip time among available paths. Candidates include on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub.
 
 The viewing Mac compares paths when opening a connection and every ten minutes while connected. An unstable network triggers an early check. Each new check must start more than 60 seconds after the previous one, so an early request inside that interval waits. Older peers retain the existing connection flow.
 
@@ -20,15 +20,9 @@ On a route change, new requests use the selected carrier. A long-lived WebSocket
 
 **本机首选线路** selects one candidate before fallback and is stored in the viewing browser. A Hub-only lease disables other paths, including negotiation. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
 
-## Private VPN LAN access
+### Before connecting
 
-On the viewing Mac, connect a split-tunnel VPN in macOS. In **跨设备 → 管理 VPN 配置**, select the connected service and enter the target Mac’s private IPv4 or IPv6 ULA address beside its paired device name. Save the profile and select it in the device row. Open **打开 Web** and check **当前线路** for the carrier in use. The local selection also works with an older Hub that supports paired Mac access and has no account route preference.
-
-Select **允许其他应用使用系统 VPN 的内网分流路由** if the system service supplies private subnet routes for all apps. This per-profile option permits RFC 1918 and IPv6 ULA routes on the selected tunnel. Both Internet defaults and public prefixes still use the existing network. With the option cleared, the viewer also checks that ordinary app traffic to private destinations stays outside the tunnel.
-
-Only the direct data socket binds to the VPN interface. The plugin checks the routing table before connecting so ordinary applications can keep using Ethernet or Wi-Fi. If the service is unavailable, the address is unreachable or the routing check fails, the viewer tries FRP or encrypted Hub and shows the fallback reason. A named service follows its macOS service ID across reconnects. If a provider exposes only a numbered interface, confirm that interface after reconnecting. **仅使用加密 Hub 中继** takes precedence over the saved profile.
-
-A profile marked **需配置系统 VPN** can be migrated in place. Select the system service and confirm the target IP before saving. Some earlier profiles stored that address only in the Lima guest. The new profile keeps the device assignment and uses the macOS VPN service.
+The local panel measures an HTTP round trip through the Hub to the paired target's control WebSocket. This includes HTTP overhead and may differ from a direct path. The probe runs only for online, ready devices while viewing the list. Each target is sampled at most once per minute. Missing or failed samples leave Open Web available. Connected views show the active path's RTT instead.
 
 ### Encrypted path negotiation
 
@@ -42,11 +36,13 @@ An active paired Mac view requests renewed authorization five minutes before its
 
 ## Connection diagnostics
 
-The local owner opens **跨设备 → 连接设置 → 连接诊断（近 24 小时）** to see successful and failed opens, fallbacks and recent events from the same Google account. Refresh to load new reports. A failed candidate can still lead to a successful open. Look for `route.selected`, `view.opened` or `view.failed` under the same connection ID.
+The viewing plugin counts browser upload and download bytes by lease and route. Each minute and on close, it reports nonzero deltas as `route.traffic`. Old streams keep their original route while draining. Counts include HTTP and WebSocket bytes, excluding negotiation, TLS and tunnel overhead. The 24-hour summary covers all retained matching events, even outside the recent list. These measurements overlap with the Hub's network and relay counters. Do not add them together.
+
+The local owner opens **跨设备 → 连接诊断（近 24 小时）** to see successful and failed opens, fallbacks and recent events from the same Google account. Refresh to load new reports. A failed candidate can still lead to a successful open. Look for `route.selected`, `view.opened` or `view.failed` under the same connection ID.
 
 The Web presence handshake enables reporting on compatible Hubs. Devices submit up to 16 allowlisted events per 8 KiB request to `POST /api/v1/web/diagnostics`. The Hub accepts up to 240 new events per device per minute and deduplicates retries by device and event ID. The sender retries transient failures with backoff and keeps up to 256 events in memory per login. Pending events can be lost on shutdown. SQLite prunes at startup and on upload, retaining the latest 10,000 records per device for up to seven days by server receipt time. Device revocation cascades to stored reports. Journal retention is independent.
 
-`GET /api/v1/web/diagnostics` requires a Google-bound Web device bearer, as does POST. The response contains `since`, grouped `summary` rows with counts and mean elapsed times, and up to 100 `recent` events. Optional filters are `hours` (1–168, default 24), `route`, `device_id`, and `connection_id`. Only current same-account devices are visible. Reports are client observations. Use the Hub's own lease events to corroborate them.
+`GET /api/v1/web/diagnostics` requires a Google-bound Web device bearer, as does POST. The response contains `since`, byte totals in `traffic`, grouped `summary` rows with counts and mean elapsed times, and up to 100 `recent` events. Optional filters are `hours` (1–168, default 24), `route`, `device_id`, and `connection_id`. Only current same-account devices are visible. Reports are client observations. Use the Hub's own lease events to corroborate them.
 
 The device row shows the current carrier, the last successful connection’s setup time, the round-trip time when available and a 24-character log ID. The ID is a truncated, domain-separated hash of the lease ID. It grants no access. A reopened view receives a new lease, while a carrier reconnect inside a view keeps the ID.
 

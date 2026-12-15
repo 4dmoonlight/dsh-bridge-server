@@ -34,11 +34,12 @@ export class RateLimit {
 
 /** Relay-specific framing/limits; the legacy sync connection keeps its own policy. */
 export class RelaySocket {
-  constructor(socket, { onMessage, onClose, onDispose }) {
+  constructor(socket, { onMessage, onClose, onDispose, onPong }) {
     this.socket = socket;
     this.onMessage = onMessage;
     this.onClose = onClose;
     this.onDispose = onDispose;
+    this.onPong = onPong;
     this.role = 'auth';
     this.closed = false;
     this.lastPongAt = performance.now();
@@ -105,7 +106,10 @@ export class RelaySocket {
         if (!this.#write(encodeFrame(OPCODE.pong, payload))) this.close(1008, 'backpressure');
         return;
       case OPCODE.pong:
-        this.lastPongAt = performance.now();
+        // Heartbeats use empty frames. A latency probe has its own nonce,
+        // deadline and lifecycle and cannot extend the heartbeat timeout.
+        if (!payload.length) this.lastPongAt = performance.now();
+        else this.onPong?.(this, payload);
         return;
       case OPCODE.close:
         return payload.length === 1 ? this.close(1002, 'invalid_frame') : this.close(1000);
@@ -143,8 +147,12 @@ export class RelaySocket {
       this.#write(encodeFrame(OPCODE.text, JSON.stringify(value)));
   }
 
+  tryPing(payload) {
+    return this.#write(encodeFrame(OPCODE.ping, payload));
+  }
+
   ping() {
-    if (!this.#write(encodeFrame(OPCODE.ping))) this.close(1008, 'backpressure');
+    if (!this.tryPing()) this.close(1008, 'backpressure');
   }
 
   #markClosed() {

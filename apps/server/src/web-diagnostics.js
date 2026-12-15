@@ -5,7 +5,7 @@ const RETENTION_HOURS = 7 * 24;
 const routes = new Set(['vpn', 'lan', 'ipv6', 'tailcat', 'xtcp', 'webrtc', 'iroh', 'frp', 'hub']);
 const events = new Set([
   'host.ready', 'host.retry', 'frp.host_retry', 'frp.listener_failed', 'paths.failed', 'paths.ready',
-  'route.start', 'route.measured', 'route.selected', 'route.closed', 'route.failed', 'route.fallback', 'route.skipped',
+  'route.start', 'route.measured', 'route.selected', 'route.traffic', 'route.closed', 'route.failed', 'route.fallback', 'route.skipped',
   'carrier.accept', 'carrier.rejected', 'view.lease_received', 'view.opened', 'view.failed',
   'view.renewed', 'view.renew_failed', 'presence.failed', 'presence.recovered',
   'device.enrolled', 'device.revoked', 'pair.enrolled', 'state.snapshot', 'state.resync', 'state.catchup',
@@ -17,6 +17,7 @@ const reasons = new Set([
 ]);
 const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;
+const bytes = value => count(value) && value <= 2 ** 40;
 const fields = {
   id: validId, connection_id: validId, event: value => events.has(value),
   ts: value => typeof value === 'string' && value.length === 24 &&
@@ -26,6 +27,7 @@ const fields = {
   http_status: value => Number.isInteger(value) && value >= 100 && value <= 599,
   feed: value => value === 'presence' || value === 'sidebar',
   rtt_ms: value => count(value) && value <= 60_000,
+  upload_bytes: bytes, download_bytes: bytes,
   elapsed_ms: count, retry_ms: count, cursor_seq: count, changed_rows: count, consecutive_failures: count,
 };
 
@@ -38,6 +40,14 @@ function validateBatch(body) {
   for (const row of body.events) {
     if (!row || typeof row !== 'object' || Array.isArray(row) || !row.id || !row.ts || !row.event ||
         Object.entries(row).some(([key, value]) => !Object.hasOwn(fields, key) || !fields[key](value))) {
+      throw new HttpError(400, 'invalid_diagnostics');
+    }
+    const { upload_bytes: up, download_bytes: down } = row;
+    if (row.event === 'route.traffic') {
+      if (!row.route || !row.connection_id || up === undefined || down === undefined || up + down === 0) {
+        throw new HttpError(400, 'invalid_diagnostics');
+      }
+    } else if (up !== undefined || down !== undefined) {
       throw new HttpError(400, 'invalid_diagnostics');
     }
   }
@@ -129,7 +139,14 @@ export class WebDiagnostics {
         ROUND(AVG(json_extract(payload, '$.elapsed_ms'))) AS avg_elapsed_ms
       ${where} GROUP BY route, event, reason ORDER BY count DESC
     `).all(...args);
+    // TOTAL handles empty sets and cannot overflow SQLite's integer accumulator.
+    // Saturate each direction at the largest exact integer the JSON client accepts.
+    const traffic = sql.prepare(`
+      SELECT MIN(TOTAL(json_extract(payload, '$.upload_bytes')), ${Number.MAX_SAFE_INTEGER}) AS upload_bytes,
+        MIN(TOTAL(json_extract(payload, '$.download_bytes')), ${Number.MAX_SAFE_INTEGER}) AS download_bytes
+      ${where} AND json_extract(payload, '$.event') = 'route.traffic'
+    `).get(...args);
     const recent = sql.prepare(`SELECT payload ${where} ORDER BY received_at DESC, rowid DESC LIMIT 100`).all(...args);
-    return { since: new Date(since).toISOString(), summary, recent: recent.map(row => JSON.parse(row.payload)) };
+    return { since: new Date(since).toISOString(), summary, traffic, recent: recent.map(row => JSON.parse(row.payload)) };
   }
 }

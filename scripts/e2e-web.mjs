@@ -645,7 +645,6 @@ try {
     assert.deepEqual(saved.web.connection_settings, loaded);
     ok(await api(b, bCookie, '/settings', { route: 'auto', revision: 1 }));
     assert.deepEqual(ok(await api(a, aCookie, '/status')).connection_settings, { route: 'auto', revision: 2 });
-    assert.equal(ok(await api(b, bCookie, '/vpn/detail', { id: '' })).profile.mode, 'system');
     for (const path of ['/portal-control', '/pair/frp', '/pair/card']) {
       assert.equal((await api(b, bCookie, path, {})).status, 404);
     }

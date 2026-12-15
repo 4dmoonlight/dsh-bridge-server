@@ -251,6 +251,12 @@ within the lease. In-flight operations are never replayed by the tunnel.
 A legacy viewer can still request a single stream. A new host retries legacy
 registration only when an older Hub explicitly rejects its registration shape.
 
+### Device preview and traffic reporting
+
+On a Hub advertising `ping: true` in the configured device list, a Google-bound viewer can send `POST /api/v1/web/relay/ping` with only `{ "device_id": "target" }`. Both devices need registered keys and a current same-account pairing. The Hub sends a random 16-byte WebSocket Ping to the online host and waits up to 2.5 seconds for the matching Pong. Success returns `{ "ok": true }`. The viewer measures the full request. No lease or application stream is created. Only one probe may be outstanding per target. A viewer must wait more than 60 seconds between requests to the same target.
+
+A Google device requesting diagnostics in its presence heartbeat can receive `traffic: true`. Only then may it upload `route.traffic` events. Each requires `connection_id`, `route`, and integer `upload_bytes` and `download_bytes` from 0 to 2^40 inclusive, at least one positive. The diagnostics response adds `traffic` with both byte totals across all matching retained events, capped individually at 2^53 − 1.
+
 ### Latency-based selection for paired views
 
 The enrollment reply advertises `paths: true` and `latency: true`. A paired multiplexed host may echo both flags during registration. A viewer sends neither flag. For a host that opted in, the Hub adds `latency: true` to the `paired_lease` control frame and the viewer's open response only when both devices are enrolled and the lease allows private paths. Hub-only leases omit both flags. A host that supports only `paths` keeps the original handshake.
@@ -314,10 +320,4 @@ breaking change; removing or renaming one is.
 
 A paired lease may carry the additive boolean `hub_only` in the viewer response and the target’s `paired_lease` frame. When true, the viewer uses only the encrypted Hub carrier and the target declines private LAN offers and direct carriers for that lease. An absent flag preserves negotiation with older Hubs.
 
-A viewer comparing routes negotiates the VPN offer over a separate HTTP/2 stream inside the encrypted `probe: true` connection. This leaves the ordinary Hub carrier available during measurement.
-
-For the original VPN negotiation, a viewer can open a short-lived, mutually pinned TLS control stream through the existing Hub relay for its active lease. The first 32 bytes identify the lease. For a negotiation request the next 32 bytes are SHA-256 of the ASCII domain `dsh-vpn-offer/2` followed by the ordinary binary lease binding. This preface does not admit any browser traffic.
-
-The 84-byte viewer challenge consists of ASCII `DLN2`, 32 random bytes and the private target IP as ASCII padded to 48 bytes with zeroes. The host verifies the lease, viewer certificate and ownership of that address before binding port zero. It returns a 16-bit big-endian length and a JSON offer, at most 4096 bytes, containing `port`, `expires` in Unix milliseconds, `cert` and `signature`. The signature is RSA PKCS#1 v1.5 SHA-256 over the challenge followed by the port (uint16 BE) and expiry (uint64 BE). The DER certificate and signature use unpadded base64url.
-
-The viewer verifies the pinned device fingerprint, signature, expiry and its own fresh challenge before connecting to the configured private IP and signed port. On macOS the viewer can bind this socket to a connected VPN interface. Both plugins then perform ordinary pinned TLS and lease admission on the direct connection. A pending listener accepts only its assigned lease and closes after successful admission, expiry, replacement, revocation or host shutdown. A viewer requiring this extension can still fall back to the existing carriers when its peer lacks support.
+On eligible leases the viewer can negotiate local endpoints through the encrypted probe, then use the same pinned TLS and lease admission as any other candidate.
