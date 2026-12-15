@@ -87,6 +87,8 @@ BRIDGE_PORT=8787 BRIDGE_DATA_DIR=~/.dsh-bridge/hub-data \
   node apps/server/src/index.js
 ```
 
+Hub 每分钟将收发字节数、HTTP 请求量、错误数和平均耗时汇总到标准输出，空闲时跳过。Web 中继授权结束时还会记录双向转发量。[查看流量日志](docs/DEPLOY.md#hub-traffic-logs)
+
 远程部署请务必放在 TLS 反代后面（Caddy/nginx/Cloudflare Tunnel），见 [安装说明](docs/INSTALL.md)。Hub 可选用 [发布驱动的自动部署](docs/DEPLOY.md#optional-release-driven-automatic-deployments)，普通推送不会重启服务器。
 
 单独安装 AI-HUB 手机插件后，可以在同一台 Hub 服务器启用 [frp 直连](docs/DEPLOY.md#mobile-plugin-frp)。插件管理 Mac 上的 frpc，服务器按已部署的 Hub tag 选择 frps 版本。

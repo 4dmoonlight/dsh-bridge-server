@@ -481,8 +481,9 @@ test('relay quotas bound leases and pending streams and release capacity when so
   await open(hub);
 });
 
-test('mux lease pairs matching binary carriers and still accepts a legacy viewer', async (t) => {
-  const hub = await fixture(t);
+test('mux lease pairs matching carriers and totals binary and legacy ciphertext on close', async (t) => {
+  const journal = [];
+  const hub = await fixture(t, { logger: { info: line => journal.push(line), error() {} } });
   const host = await ws(hub);
   send(host, { type: 'host', token: hub.target.token, fingerprint: FINGERPRINT, mux: true });
   await host.nextJson();
@@ -508,11 +509,33 @@ test('mux lease pairs matching binary carriers and still accepts a legacy viewer
     assert.equal(frame.opcode, 2);
     assert.deepEqual(frame.payload, chunk);
   }
+  const reply = randomBytes(31);
+  target.socket.write(encodeClientFrame(2, reply));
+  assert.deepEqual((await viewer.nextFrame()).payload, reply);
   const old = await connectStream(hub, host, lease);
   send(viewer, { type: 'ack' });
   await closeFrame(viewer, 1003, 'binary_required');
   send(old.viewer, { type: 'data', data: 'YQ==' });
   assert.deepEqual(await old.target.nextJson(), { type: 'data', data: 'YQ==' });
+  send(old.target, { type: 'ack' });
+  assert.deepEqual(await old.viewer.nextJson(), { type: 'ack' });
+  const reverse = { type: 'data', data: randomBytes(17).toString('base64') };
+  send(old.target, reverse);
+  assert.deepEqual(await old.viewer.nextJson(), reverse);
+
+  for (let i = 0; i < 2; i++) {
+    const result = await call(hub.url, PATH + '/close', {
+      method: 'POST', token: hub.owner.token, body: { lease_id: lease.lease_id },
+    });
+    assert.equal(result.status, 200);
+  }
+  const closed = journal.map(line => JSON.parse(line)).filter(row => row.event === 'lease.close');
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].viewer_to_host_bytes, 65536 + 13 + 1);
+  assert.equal(closed[0].host_to_viewer_bytes, 31 + 17);
+  for (const value of [lease.lease_id, incoming.connection_id, hub.owner.token, hub.target.token, reverse.data]) {
+    assert.ok(!journal.join('').includes(value));
+  }
 });
 
 test('Google discovery catches up only same-account peers and recalculates offline state at read time', async t => {

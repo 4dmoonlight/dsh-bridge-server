@@ -5,7 +5,7 @@ import { sendJson } from './util.js';
 const NOT_FOUND = { error: { code: 'not_found' } };
 const DENY_HEADERS = { 'cache-control': 'no-store', connection: 'close' };
 
-export function startPortalTls({ portal, cert, key, port = Number(PORTAL_DATA_ALT_PORT), host = '0.0.0.0' }) {
+export function startPortalTls({ portal, cert, key, port = Number(PORTAL_DATA_ALT_PORT), host = '0.0.0.0', traffic }) {
   if (!portal) throw new Error('Portal TLS requires a configured Web portal');
   if (portal.dataPort !== PORTAL_DATA_ALT_PORT || port !== Number(PORTAL_DATA_ALT_PORT)) {
     throw new Error('Portal TLS requires BRIDGE_PORTAL_DATA_PORT=8443 and listener port 8443');
@@ -44,6 +44,8 @@ export function startPortalTls({ portal, cert, key, port = Number(PORTAL_DATA_AL
       socket.destroy();
     }
   });
+
+  traffic?.observe(server);
 
   // Bound draining includes incomplete TLS handshakes and upgraded sockets,
   // which server.closeAllConnections() alone would not reliably cover.

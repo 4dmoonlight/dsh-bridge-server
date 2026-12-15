@@ -4,6 +4,7 @@ import { Store } from './store.js';
 import { startStcpBroker } from './stcp.js';
 import { StateHistory } from './state-history.js';
 import { EventHub } from './events.js';
+import { createTrafficLog } from './traffic.js';
 import { HubHub } from './hub.js';
 import { summaryOf } from './model.js';
 import { openDatabase } from './db.js';
@@ -79,6 +80,8 @@ export async function createHubApp(options) {
       socket.destroy();
     }
   });
+  const traffic = createTrafficLog(logger);
+  traffic.observe(server);
 
   /** @param {import('node:http').IncomingMessage} req */
   function tokenOf(req) {
@@ -386,7 +389,7 @@ export async function createHubApp(options) {
     async listenPortalTls({ cert, key, port, host } = {}) {
       if (closePromise) throw new Error('Hub is closed');
       if (portalTls) throw new Error('Portal TLS listener already started');
-      portalTls = startPortalTls({ portal, cert, key, port, host });
+      portalTls = startPortalTls({ portal, cert, key, port, host, traffic });
       try { return await portalTls.listening; } catch (error) {
         portalTls = undefined;
         throw error;
@@ -405,6 +408,7 @@ export async function createHubApp(options) {
           portalTls?.close(), stcp?.close(),
           new Promise((resolve) => server.close(() => resolve(undefined))),
         ]);
+        traffic.close();
         db.close();
       })();
     },

@@ -99,6 +99,8 @@ BRIDGE_PORT=8787 BRIDGE_DATA_DIR=~/.dsh-bridge/hub-data \
   node apps/server/src/index.js
 ```
 
+Each active minute the Hub writes a JSON summary of bytes received and sent, HTTP requests, errors and mean response time to stdout. When a Web relay lease ends, the Hub also logs the bytes forwarded in each direction. [View traffic logs](docs/DEPLOY.md#hub-traffic-logs)
+
 For remote deployments always put it behind TLS (Caddy, nginx, Cloudflare Tunnel).
 See [installation](docs/INSTALL.md). For the Hub, [optional release-driven deployments](docs/DEPLOY.md#optional-release-driven-automatic-deployments) do not restart the server on ordinary pushes.
 

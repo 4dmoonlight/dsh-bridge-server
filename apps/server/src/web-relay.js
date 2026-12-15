@@ -223,7 +223,10 @@ export class WebRelay {
       this.logger?.info?.(JSON.stringify({ ts: new Date().toISOString(), component: 'hub', level: 'info', event,
         device_ref: createHash('sha256').update('bridge-device/1:' + host.identity.device_id).digest('hex').slice(0, 16),
         ...(lease && { connection_id: createHash('sha256').update('bridge-log/1:' + lease.id).digest('hex').slice(0, 24),
-          elapsed_ms: Math.round(performance.now() - lease.started) }), ...(reason && { reason }) }));
+          elapsed_ms: Math.round(performance.now() - lease.started) }), ...(reason && { reason }),
+        ...(event === 'lease.close' && {
+          viewer_to_host_bytes: lease.viewerToHostBytes, host_to_viewer_bytes: lease.hostToViewerBytes,
+        }) }));
     } catch { /* Logging is best effort. */ }
   }
 
@@ -396,6 +399,7 @@ export class WebRelay {
     this.openAttempts.push({ viewer: viewerKey, at: now });
     const lease = {
       id: newId(), host, viewer, authority, grantHash, started: now,
+      viewerToHostBytes: 0, hostToViewerBytes: 0,
       expiresAt: this.db.now() + this.leaseTtlMs,
       deadline: now + this.leaseTtlMs,
       streams: new Set(), starts: new RateLimit(16, 16), closed: false,
@@ -699,10 +703,15 @@ export class WebRelay {
     if (!this.#liveLease(stream.lease)) return;
     const peer = conn.role === 'viewer' ? stream.join : stream.viewer;
     const fail = (reason, code = 1008) => this.#closeStream(stream, code, reason);
+    // Count ciphertext once across all carriers, excluding WebSocket and relay framing.
+    const forwardData = (frame, bytes) => {
+      if (!peer.send(frame)) return fail('backpressure');
+      if (conn.role === 'viewer') stream.lease.viewerToHostBytes += bytes;
+      else stream.lease.hostToViewerBytes += bytes;
+    };
     if (conn.mux) {
       if (!Buffer.isBuffer(message) || !message.length) return fail('binary_required');
-      if (!peer.send(message)) return fail('backpressure');
-      return;
+      return forwardData(message, message.length);
     }
     if ((conn.ackTimer && performance.now() >= conn.ackDeadline) ||
         (peer.ackTimer && performance.now() >= peer.ackDeadline)) return fail('ack_timeout');
@@ -711,14 +720,12 @@ export class WebRelay {
       if (conn.ackTimer) return fail('backpressure');
       const data = message.data;
       if (typeof data !== 'string' || !data.length || data.length % 4 !== 0) return fail('invalid_data', 1007);
-      if (data.length > MAX_B64_CHUNK || data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) > MAX_CHUNK_BYTES) {
-        return fail('chunk_too_large', 1009);
-      }
+      const bytes = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+      if (data.length > MAX_B64_CHUNK || bytes > MAX_CHUNK_BYTES) return fail('chunk_too_large', 1009);
       if (/\s/.test(data) || !BASE64_CHUNK.test(data)) return fail('invalid_data', 1007);
       conn.ackDeadline = performance.now() + this.ackTimeoutMs;
       conn.ackTimer = after(this.ackTimeoutMs, () => fail('ack_timeout'));
-      if (!peer.send({ type: 'data', data })) return fail('backpressure');
-      return;
+      return forwardData({ type: 'data', data }, bytes);
     }
     if (message?.type === 'ack' && hasKeys(message, 'type')) {
       if (!peer.ackTimer) return fail('unexpected_ack');

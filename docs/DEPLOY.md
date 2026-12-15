@@ -59,6 +59,38 @@ password: anyone holding it can read every stored session.
 
 The hub binds @@127.0.0.1@@ on purpose: only the TLS proxy reaches it.
 
+## Hub traffic logs
+
+The Hub writes a `traffic.summary` JSON line to stdout every 60 seconds when
+there is activity. Graceful shutdown flushes the last partial window. On a
+systemd installation, follow the summaries and Web relay lease totals with
+
+```sh
+journalctl -u dsh-bridge.service -o cat -f | grep -E '"event":"(traffic\.summary|lease\.close)"'
+```
+
+The default macOS Hub LaunchAgent writes to `~/.dsh-bridge/hub.log`.
+These records contain counters and timings. They omit addresses, request
+URLs, headers, credentials and content.
+
+- Sum `bytes_in` and `bytes_out` separately across windows for Hub ingress and
+  egress. Divide by `window_ms / 1000` for bytes per second. The counters
+  include HTTP headers, SSE and WebSocket frames on the main listener, plus
+  TLS overhead on the optional built-in HTTPS listener. They exclude external
+  proxy overhead, direct device connections, FRP and the separate mobile relay.
+- `connections_opened` counts new TCP connections. `active_connections` is
+  the number still open at the end of the window. `upgrade_requests` counts
+  upgrade attempts separately from ordinary HTTP requests.
+- `http_requests` counts requests started. `http_completed`, `http_4xx`,
+  `http_5xx` and `http_avg_ms` describe responses completed in the window,
+  including time spent waiting on long polls. The mean is `null` when none
+  completed. `http_aborted` counts responses interrupted before completion.
+- Each `lease.close` reports `viewer_to_host_bytes` and `host_to_viewer_bytes`
+  for the full [Web relay lease](WEB-ACCESS.md#connection-diagnostics).
+  Each forwarded ciphertext chunk counts once, including probes and
+  reconnects. Control frames and Base64 expansion are excluded. These bytes
+  are already part of the socket totals, so keep the two measures separate.
+
 ## Verify the optional browser portal
 
 These checks apply to older target plugins that support portal opt-in. Set `DSH_LEGACY_PLUGIN_DIR` to that plugin checkout when running the portal or manual FRP compatibility modes of `scripts/e2e-web.mjs`.

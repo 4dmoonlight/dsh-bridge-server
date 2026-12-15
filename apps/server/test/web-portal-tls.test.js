@@ -57,7 +57,9 @@ function upgrade(path, servername = FRESH) {
 
 async function fixture(t, { dataPort = '8443', hasPortal = true } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-portal-edge-test-'));
+  const journal = [];
   const app = await createHubApp({ dataDir, instanceToken: 'test-only',
+    logger: { info: line => journal.push(JSON.parse(line)), error: console.error },
     portal: hasPortal ? { origin: 'https://' + CONTROL, dataDomain: DATA, dataPort } : undefined,
     google: { clientId: 'fixture-id', clientSecret: 'fixture-only', redirectUri: 'https://' + CONTROL + GOOGLE_API_PATH + '/callback',
       allowedEmails: ['fixture@example.test'] },
@@ -66,11 +68,11 @@ async function fixture(t, { dataPort = '8443', hasPortal = true } = {}) {
     await app.close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  return { app, dataDir };
+  return { app, dataDir, journal };
 }
 
 test('TLS listener only accepts canonical data Host with matching TLS SNI, never Hub or control routes', async t => {
-  const { app, dataDir } = await fixture(t);
+  const { app, dataDir, journal } = await fixture(t);
   const keyFile = join(dataDir, 'fixture-key.pem');
   const certFile = join(dataDir, 'fixture-cert.pem');
   await exec('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes', '-days', '1',
@@ -137,6 +139,11 @@ test('TLS listener only accepts canonical data Host with matching TLS SNI, never
     raw.once('close', resolve);
   });
   await Promise.all([app.close(), app.close(), rawClose]);
+  const summaries = journal.filter(row => row.event === 'traffic.summary');
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].upgrade_requests, 6);
+  assert.ok(summaries[0].http_4xx >= 18);
+  assert.ok(!JSON.stringify(summaries).includes(DATA));
   await assert.rejects(https('/_dsh/enter'), { code: 'ECONNREFUSED' });
   await assert.rejects(app.listenPortalTls({ key, cert, host: LOOPBACK }), /Hub is closed/);
 });
