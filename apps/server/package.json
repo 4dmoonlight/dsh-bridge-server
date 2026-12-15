@@ -1,6 +1,6 @@
 {
   "name": "@dsh-bridge/server",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "type": "module",
   "description": "Zero-dependency hub server for dsh-bridge",

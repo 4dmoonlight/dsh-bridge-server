@@ -636,16 +636,10 @@ try {
     cookie: aCookie, headers: { 'x-cross-device': '1', origin: b.origin },
   })).status, 403);
   await googleLogin(a, aCookie);
-  if (!legacyMode) ok(await api(a, aCookie, '/settings', { route: 'hub', revision: 0 }));
   await googleLogin(b, bCookie);
   if (!legacyMode) {
-    const loaded = ok(await api(b, bCookie, '/status')).connection_settings;
-    assert.deepEqual(loaded, { route: 'hub', revision: 1 }, 'a fresh Google device restores account settings');
-    const saved = JSON.parse(await readFile(b.configPath, 'utf8'));
-    assert.deepEqual(saved.web.connection_settings, loaded);
-    ok(await api(b, bCookie, '/settings', { route: 'auto', revision: 1 }));
-    assert.deepEqual(ok(await api(a, aCookie, '/status')).connection_settings, { route: 'auto', revision: 2 });
-    for (const path of ['/portal-control', '/pair/frp', '/pair/card']) {
+    assert.equal(ok(await api(b, bCookie, '/status')).connection_settings, undefined);
+    for (const path of ['/settings', '/portal-control', '/pair/frp', '/pair/card']) {
       assert.equal((await api(b, bCookie, path, {})).status, 404);
     }
   }
@@ -660,7 +654,7 @@ try {
   const [peer] = devices;
   assert.equal(peer.device_name, 'target');
   assert.equal(ok(await api(b, bCookie, '/status')).remote_control_enabled, true);
-  const target = { device_id: peer.device_id, ...(!legacyMode && { preferred: testPath || 'frp' }) };
+  const target = { device_id: peer.device_id, ...(!legacyMode && testPath !== 'auto' && { preferred: testPath || 'frp' }) };
   assert.equal(peer.paired, true, 'same Google account is connectable before exchanging cards');
   if (coldFrpc) {
     assert.equal(process.platform, 'darwin');
@@ -681,6 +675,23 @@ try {
   b = await b.restart();
   await waitForPeer(a, aCookie, value => value.devices[0]?.web_enabled === true);
   if (frp) await waitForFrp(frp.remotePort);
+  let expectedRoute = testPath || ((stcpMode || frp) ? 'frp' : 'hub');
+  if (testPath === 'auto') {
+    const results = await Promise.all([1, 2].map(async () => ok(await api(a, aCookie, '/latency', target))));
+    const { routes, retry_ms } = results[0];
+    assert.deepEqual(results[1].routes, routes);
+    assert.ok(retry_ms > 0 && retry_ms <= 60001);
+    assert.ok(routes.some(r => r.route === 'hub'));
+    assert.ok(routes.every((r, i) => Number.isSafeInteger(r.rtt_ms) && r.rtt_ms > 0 && (!i || r.rtt_ms >= routes[i - 1].rtt_ms)));
+    assert.equal(new Set(routes.map(r => r.route)).size, routes.length);
+    assert.equal(hub.logs.filter(row => row.event === 'preview.open').length, 1);
+    assert.equal(hub.logs.some(row => row.event === 'lease.open'), false);
+    const ready = ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id);
+    assert.deepEqual(ready.routes, routes);
+    assert.ok(!ready.route);
+    expectedRoute = routes[0].route;
+    console.log('Preflight routes', routes);
+  }
   const entry = new URL(ok(await api(a, aCookie, '/open', target)).entry_url);
   assert.equal(entry.protocol, 'http:');
   assert.match(entry.hostname, /^[a-f0-9]{32}\.dsh-relay\.localhost$/);
@@ -691,7 +702,6 @@ try {
   const view = { origin: entry.origin, authority: entry.host, port: Number(entry.port) };
   assert.equal((await http(view, '/')).status, 401, 'unclaimed view is not authenticated');
   const page = await http(view, entry.pathname, { headers: { 'sec-fetch-site': 'cross-site' } });
-  const expectedRoute = testPath || ((stcpMode || frp) ? 'frp' : 'hub');
   assert.equal(ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id).route, expectedRoute);
   assert.equal(page.status, 200, 'one-click handoff is served through the relay');
   const [_, handoffScript] = /<script>([^]*?)<\/script>/.exec(page.text);
@@ -768,6 +778,12 @@ try {
   const { diagnostics } = ok(await api(a, aCookie, '/status')).devices.find(d => d.device_id === target.device_id);
   assert.match(diagnostics.connection_id, /^[a-f0-9]{24}$/);
   assert.ok(hub.logs.some(row => row.connection_id === diagnostics.connection_id && row.event === 'lease.open'));
+  if (testPath === 'auto') {
+    assert.equal(hub.logs.filter(row => row.event === 'preview.close').length, 1);
+    const viewerLogs = await readFile(join(temp, 'viewer', '.dsh', 'cross-device', 'connections.jsonl'), 'utf8');
+    assert.ok(!viewerLogs.trim().split('\n').map(JSON.parse).some(row =>
+      row.connection_id === diagnostics.connection_id && row.event === 'route.measured'), 'reuse the fresh comparison');
+  }
   if (testPath) {
     const deadline = Date.now() + 10000;
     for (;;) {

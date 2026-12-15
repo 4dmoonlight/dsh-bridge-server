@@ -8,21 +8,21 @@
 
 With the [Google STCP service](DEPLOY.md#google-stcp) enabled on the deployment, both plugins start outbound frpc clients. The target registers private STCP and XTCP services with separate secrets. The viewer opens a loopback visitor for each candidate it tries. Both obtain scoped credentials through the authenticated Hub. Each Mac needs only the deployment plugin and a Google login. On a clean Mac the plugin downloads the pinned macOS frpc release and verifies its SHA-256. The encrypted Hub carrier remains available during download or an FRP outage.
 
-### Connection configuration sync
+### Devices and route selection
 
-Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. At sign-in, startup and each 25-second presence update the plugin fetches its same-account device directory and connection preference. Opening the panel also refreshes these values. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
+Deploy the updated Hub and plugin. A deployment package provides the Hub origin. A generic plugin accepts it at first sign-in. Google enrollment creates a separate identity on each Mac. The plugin refreshes the device directory on sign-in, startup, panel refresh and each 25-second presence update. Device names and first-seen certificate pins are saved atomically alongside the local Web identity. Conflicting pins and previously blocked peers stay blocked.
 
-The account chooses automatic routing or encrypted Hub only under **同账号连接方式**. With an updated Hub and both plugins updated, automatic routing chooses the lowest measured round-trip time among available paths. Candidates include on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub.
+In the local panel, open the dropdown next to a device to see the fastest measured round trip, compare results, retest or choose a route for the next connection. The viewing browser saves this choice per device. Automatic routing compares on-link private addresses, global IPv6, XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Selecting Hub restricts the next Web connection to that relay. Other manual preferences allow fallback.
 
-The viewing Mac compares paths when opening a connection and every ten minutes while connected. An unstable network triggers an early check. Each new check must start more than 60 seconds after the previous one, so an early request inside that interval waits. Older peers retain the existing connection flow.
+The viewing Mac shares a fresh comparison with the initial automatic connection. It compares again every ten minutes while connected. An unstable network triggers an early check. Each new check must start more than 60 seconds after the previous one. An early request inside that interval waits.
 
 On a route change, new requests use the selected carrier. A long-lived WebSocket can keep using the previous carrier until it closes. The Hub allows a second data carrier on a latency-enabled lease so the viewer can switch back while that WebSocket is still open.
 
-**本机首选线路** selects one candidate before fallback and is stored in the viewing browser. A Hub-only lease disables other paths, including negotiation. The Hub applies the saved choice when issuing a new desktop lease. A stale edit is rejected if another device has changed the preference. An older Hub can still provide device discovery and shows an upgrade message for settings sync.
+New plugins use local preferences without changing the stored account setting for older clients. Existing connections retain their original selection mode.
 
 ### Before connecting
 
-The local panel measures an HTTP round trip through the Hub to the paired target's control WebSocket. This includes HTTP overhead and may differ from a direct path. The probe runs only for online, ready devices while viewing the list. Each target is sampled at most once per minute. Missing or failed samples leave Open Web available. Connected views show the active path's RTT instead.
+From plugin 0.5.5 and Hub 0.2.9, the panel requests a short-lived measurement lease for online, paired, ready devices. It compares the average of two authenticated round trips per candidate in parallel, excluding helper startup and negotiation. The viewer closes these channels without requesting browser access. The dropdown sorts before rounding, and a dash means no valid measurement. A legacy Hub or target may only support the older control WebSocket ping, identified as via Hub. Failed previews leave Open Web available. Connected devices show actual path latency.
 
 ### Encrypted path negotiation
 

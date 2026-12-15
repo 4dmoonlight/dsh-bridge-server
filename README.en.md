@@ -71,13 +71,13 @@ For phone pairing, install the standalone [AI-HUB plugin](https://github.com/WNL
 
 Install the deployment plugin on both Macs, sign in with the same Google account and click **打开 Web** beside the online device. Plugins pin device certificates and support LAN, IPv6, FRP XTCP, Tailcat, WebRTC, iroh, STCP and encrypted Hub. Open **跨设备 → 连接诊断（近 24 小时）** locally for redacted events from devices on your Google account. The device list marks new enrollments and supports immediate device revocation. [Setup and diagnostics](docs/WEB-ACCESS.md)
 
-Before opening Web, the device list shows the round trip to the target through the Hub without creating a remote access lease. Once connected, it shows the active path's latency and the bytes uploaded and downloaded. Diagnostics total the past 24 hours of traffic reported by devices on the same Google account.
+Before opening Web, each device shows the fastest measured route and its round-trip time. Open the dropdown for the full ranking, to retest or to choose a path for the next connection. Testing grants no browser access. Once connected, the panel shows the active path's latency and the bytes uploaded and downloaded. Diagnostics total the past 24 hours of traffic reported by devices on the same Google account.
 
 When both plugins and the Hub support it, automatic mode chooses the lowest measured round-trip time. It checks again every 10 minutes or sooner if the connection becomes unstable. Checks start more than 60 seconds apart.
 
 When both Macs and the Hub support renewal, an active paired Web view renews its authorization before expiry and keeps its original tab and WebSocket. Closing the tab releases its connection after the idle grace period. Revoking a device ends its authorization immediately.
 
-Signing in to the same Hub with the same Google account synchronizes device names, certificate fingerprints and the account’s connection preference. Automatic routing is the default. Select **仅使用加密 Hub 中继** to use the encrypted Hub for subsequent connections from this account. Deployment packages include the Hub address. A generic installation asks for it on first sign-in. Each Mac keeps its own device token and private key.
+Signing in to the same Hub with the same Google account synchronizes device names and certificate fingerprints. The viewing browser saves a separate route preference for each device. Deployment packages include the Hub address. A generic installation asks for it on first sign-in. Each Mac keeps its own device token and private key.
 
 ## Commands
 

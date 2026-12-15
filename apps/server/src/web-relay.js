@@ -1,5 +1,5 @@
 import { binaryCarrier, receiveBinary } from './relay-mux.js';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { Duplex } from 'node:stream';
 import { HttpError, randomId, readJson, sendJson } from './util.js';
 import { bearerOf } from './web-api.js';
@@ -10,6 +10,7 @@ export const RELAY_PATH = '/api/v1/web/relay';
 const MAX_LEASE_TTL = 30 * 60_000;
 // Leave room for small clock differences at the target without exceeding its cap.
 const DEFAULT_LEASE_TTL = MAX_LEASE_TTL - 60_000;
+const PREVIEW_TTL_MS = 20_000;
 const MAX_LEASES = 1024;
 const HOST_LEASE_LIMIT = 16;
 const VIEWER_LEASE_LIMIT = 8;
@@ -229,7 +230,8 @@ export class WebRelay {
         device_ref: createHash('sha256').update('bridge-device/1:' + host.identity.device_id).digest('hex').slice(0, 16),
         ...(lease && { connection_id: createHash('sha256').update('bridge-log/1:' + lease.id).digest('hex').slice(0, 24),
           elapsed_ms: Math.round(performance.now() - lease.started) }), ...(reason && { reason }),
-        ...(event === 'lease.close' && {
+        ...(lease?.preview && { preview: true }),
+        ...((event === 'lease.close' || event === 'preview.close') && {
           viewer_to_host_bytes: lease.viewerToHostBytes, host_to_viewer_bytes: lease.hostToViewerBytes,
         }) }));
     } catch { /* Logging is best effort. */ }
@@ -242,7 +244,7 @@ export class WebRelay {
     return identity;
   }
 
-  #pingHost(viewer, deviceId) {
+  #probeHost(viewer, deviceId) {
     if (viewer.device_id === deviceId || this.db.findGoogleSubject(deviceId) !== viewer.subject_hash) {
       throw new HttpError(404, 'device_not_found');
     }
@@ -260,12 +262,8 @@ export class WebRelay {
 
   // The viewer times the complete HTTP → target WS → HTTP round trip.
   // This never creates a lease, forwards a command or uses a browser grant.
-  async #ping(viewer, token, body, res) {
-    if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.device_id)) {
-      throw new HttpError(400, 'invalid_device_id');
-    }
-    const target = body.device_id;
-    const host = this.#pingHost(viewer, target);
+  async #ping(viewer, token, target, res) {
+    const host = this.#probeHost(viewer, target);
     const now = performance.now();
     this.pingAttempts = this.pingAttempts.filter(a => now - a.at <= PING_WINDOW_MS);
     const recent = this.pingAttempts.filter(a => a.viewer === viewer.device_id);
@@ -296,20 +294,21 @@ export class WebRelay {
       res.once('close', cancel);
     });
     if (res.destroyed) return;
-    if (this.closed || this.#pingHost(this.#authorize(token), target) !== host) throw new HttpError(409, 'host_closed');
+    if (this.closed || this.#probeHost(this.#authorize(token), target) !== host) throw new HttpError(409, 'host_closed');
     return sendJson(res, 200, { ok: true });
   }
 
   async handleHttp(req, res, url) {
     const list = req.method === 'GET' && url.pathname === RELAY_PATH + '/devices';
     const ping = req.method === 'POST' && url.pathname === RELAY_PATH + '/ping';
+    const preview = req.method === 'POST' && url.pathname === RELAY_PATH + '/preview';
     const open = req.method === 'POST' && url.pathname === RELAY_PATH + '/open';
     const renew = req.method === 'POST' && url.pathname === RELAY_PATH + '/renew';
     const close = req.method === 'POST' && url.pathname === RELAY_PATH + '/close';
     const enroll = req.method === 'POST' && url.pathname === RELAY_PATH + '/enroll';
     const revoke = req.method === 'POST' && url.pathname === RELAY_PATH + '/revoke';
     const settings = req.method === 'POST' && url.pathname === RELAY_PATH + '/settings';
-    if (!settings && !list && !ping && !open && !renew && !close && !enroll && !revoke) throw new HttpError(404, 'not_found');
+    if (!settings && !list && !ping && !preview && !open && !renew && !close && !enroll && !revoke) throw new HttpError(404, 'not_found');
     if (url.searchParams.has('token') || url.searchParams.has('access_token')) throw new HttpError(401, 'unauthorized');
     if (this.closed) throw new HttpError(503, 'server_closed');
     const token = bearerOf(req);
@@ -321,14 +320,26 @@ export class WebRelay {
       return sendJson(res, 200, {
         ...(url.searchParams.has('since') && this.stateHistory ?
           this.stateHistory.read(identity.subject_hash, url.searchParams.get('since'), devices) : { devices }),
-        ...(url.searchParams.get('config') === '1' && { ping: true, connection_settings: this.db.connectionSettings(identity.subject_hash) }),
+        ...(url.searchParams.get('config') === '1' && {
+          ping: true, route_preview: true, connection_settings: this.db.connectionSettings(identity.subject_hash),
+        }),
         control_ready: Boolean(this.#activeHost(identity.device_id, identity.subject_hash)),
       });
     }
     const body = await readJson(req, this.bodyLimit);
     if (this.closed) throw new HttpError(503, 'server_closed');
     identity = this.#authorize(token);
-    if (ping) return this.#ping(identity, token, body, res);
+    if (ping || preview) {
+      if (!hasKeys(body, 'device_id') || typeof body.device_id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.device_id)) {
+        throw new HttpError(400, 'invalid_device_id');
+      }
+      if (ping) return this.#ping(identity, token, body.device_id, res);
+      // Older paired hosts expect a valid authority and grant digest in the TLS
+      // binding. No listener or browser grant exists for this random digest.
+      const authority = randomBytes(16).toString('hex') + '.dsh-relay.localhost:' + randomInt(49152, 65536);
+      const grantHash = randomBytes(32).toString('base64url');
+      return sendJson(res, 200, this.#openLease(identity, body.device_id, authority, grantHash, { paired: true, preview: true }));
+    }
     if (settings) {
       if (!hasKeys(body, 'route', 'revision') || !['auto', 'hub'].includes(body.route) ||
           !Number.isSafeInteger(body.revision) || body.revision < 0) throw new HttpError(400, 'invalid_settings');
@@ -381,7 +392,10 @@ export class WebRelay {
     const paired = body?.paired === true;
     if (!hasKeys(body, 'device_id', 'authority', 'grant_hash', ...(paired ? ['paired'] : []))) throw new HttpError(400, 'invalid_body');
     validateLeaseFields(body.device_id, body.authority, body.grant_hash);
-    return sendJson(res, 200, await this.#openLease(identity, body.device_id, body.authority, body.grant_hash, paired, url.searchParams.get('route_proof') === '1', url.searchParams.get('renew') === '1'));
+    return sendJson(res, 200, await this.#openLease(identity, body.device_id, body.authority, body.grant_hash, {
+      paired, requestProof: url.searchParams.get('route_proof') === '1', requestRenewal: url.searchParams.get('renew') === '1',
+      localRouting: paired && url.searchParams.get('routing') === 'local',
+    }));
   }
 
   // Internal only: the portal authenticates the subject and owns the ephemeral
@@ -441,42 +455,66 @@ export class WebRelay {
     return this.sockets.size + this.#portalViewers.size >= MAX_SOCKETS;
   }
 
-  #openLease(viewer, deviceId, authority, grantHash, paired = false, requestProof = false, requestRenewal = false) {
-    if ((!viewer.portal && deviceId === viewer.device_id) || this.db.findGoogleSubject(deviceId) !== viewer.subject_hash) {
-      throw new HttpError(404, 'device_not_found');
-    }
-    const host = this.#activeHost(deviceId, viewer.subject_hash, viewer.portal);
-    if (!host || (viewer.portal && !this.db.listGoogleDevices(viewer.subject_hash, '').some((row) =>
-      row.device_id === deviceId && row.status === 'online'))) throw new HttpError(409, 'web_not_enabled');
-    if (!viewer.portal && Boolean(host.conn.paired) !== paired) throw new HttpError(409, 'paired_plugin_required');
-    let viewerLeases = 0;
+  #reserveLease(viewer, host, preview) {
+    const owned = new Set();
     for (const lease of this.leases.values()) {
       if (this.#liveLease(lease) && lease.viewer.portal === viewer.portal && lease.viewer.device_id === viewer.device_id) {
-        viewerLeases += 1;
+        owned.add(lease);
       }
     }
     const now = performance.now();
+    const deviceId = host.identity.device_id;
     const viewerKey = (viewer.portal ? 'portal:' : 'desktop:') + viewer.device_id;
-    this.openAttempts = this.openAttempts.filter((attempt) => now - attempt.at < OPEN_WINDOW);
-    const viewerOpens = this.openAttempts.filter((attempt) => attempt.viewer === viewerKey).length;
-    if (viewerLeases >= VIEWER_LEASE_LIMIT || host.leases.size >= HOST_LEASE_LIMIT || this.leases.size >= MAX_LEASES ||
-        viewerOpens >= OPEN_LIMIT || this.openAttempts.length >= GLOBAL_OPEN_LIMIT) {
+    // Separate rate budgets: a panel refresh must not spend the viewer's opens.
+    this.openAttempts = this.openAttempts.filter(a => a.preview ? now - a.at <= OPEN_WINDOW : now - a.at < OPEN_WINDOW);
+    const attempts = this.openAttempts.filter(a => a.preview === preview);
+    const viewerOpens = attempts.filter(a => a.viewer === viewerKey);
+    if (viewerOpens.length >= OPEN_LIMIT || attempts.length >= GLOBAL_OPEN_LIMIT ||
+        (preview && viewerOpens.some(a => a.target === deviceId))) {
       throw new HttpError(429, 'rate_limited');
     }
+    // Keep the existing concurrent lease caps. A real open can reclaim a
+    // preview at capacity, but never revoke an established application lease.
+    const reclaim = new Set();
+    for (const [group, limit] of [[owned, VIEWER_LEASE_LIMIT], [host.leases, HOST_LEASE_LIMIT], [this.leases, MAX_LEASES]]) {
+      if (group.size < limit) continue;
+      const leases = [...group.values()];
+      if (leases.some(lease => reclaim.has(lease))) continue;
+      const spare = !preview && leases.find(lease => lease.preview);
+      if (!spare) throw new HttpError(429, 'rate_limited');
+      reclaim.add(spare);
+    }
+    for (const lease of reclaim) this.#closeLease(lease, 'preview_preempted');
     if (this.#activeHost(deviceId, viewer.subject_hash, viewer.portal) !== host) throw new HttpError(409, 'web_not_enabled');
-    this.openAttempts.push({ viewer: viewerKey, at: now });
+    this.openAttempts.push({ viewer: viewerKey, target: deviceId, preview, at: now });
+    return now;
+  }
+
+  #openLease(viewer, deviceId, authority, grantHash, {
+    paired = false, requestProof = false, requestRenewal = false, localRouting = false, preview = false,
+  } = {}) {
+    if (!preview && ((!viewer.portal && deviceId === viewer.device_id) || this.db.findGoogleSubject(deviceId) !== viewer.subject_hash)) {
+      throw new HttpError(404, 'device_not_found');
+    }
+    const host = preview ? this.#probeHost(viewer, deviceId) : this.#activeHost(deviceId, viewer.subject_hash, viewer.portal);
+    if (!host || (viewer.portal && !this.db.listGoogleDevices(viewer.subject_hash, '').some((row) =>
+      row.device_id === deviceId && row.status === 'online'))) throw new HttpError(409, 'web_not_enabled');
+    if (!viewer.portal && Boolean(host.conn.paired) !== paired) throw new HttpError(409, 'paired_plugin_required');
+    if (preview && (!host.conn.paths || !host.conn.latency)) throw new HttpError(409, 'preview_unsupported');
+    const now = this.#reserveLease(viewer, host, preview);
+    const ttl = preview ? Math.min(PREVIEW_TTL_MS, this.leaseTtlMs) : this.leaseTtlMs;
     const lease = {
-      id: newId(), host, viewer, authority, grantHash, started: now,
+      id: newId(), host, viewer, authority, grantHash, preview, started: now,
       viewerToHostBytes: 0, hostToViewerBytes: 0,
-      expiresAt: this.db.now() + this.leaseTtlMs,
-      deadline: now + this.leaseTtlMs,
+      expiresAt: this.db.now() + ttl,
+      deadline: now + ttl,
       streams: new Set(), starts: new RateLimit(16, 16), closed: false,
     };
-    lease.timer = after(this.leaseTtlMs, () => this.#closeLease(lease, 'lease_expired'));
+    lease.timer = after(ttl, () => this.#closeLease(lease, 'lease_expired'));
     this.leases.set(lease.id, lease);
     host.leases.add(lease);
-    this.#log('lease.open', host, lease);
-    const proof = paired && requestProof && host.conn.routeProofs && new Promise(resolve => {
+    this.#log(preview ? 'preview.open' : 'lease.open', host, lease);
+    const proof = !preview && paired && requestProof && host.conn.routeProofs && new Promise(resolve => {
       const timer = after(1500, () => lease.finishProof(null));
       lease.finishProof = value => {
         clearTimeout(timer);
@@ -486,12 +524,14 @@ export class WebRelay {
     });
     const viewerKeyInfo = paired && this.db.deviceKey(viewer.device_id);
     const targetKey = paired && this.db.deviceKey(deviceId);
-    const hubOnly = Boolean(viewerKeyInfo && targetKey && this.db.connectionSettings(viewer.subject_hash).route === 'hub');
+    const hubOnly = Boolean(!preview && !localRouting && viewerKeyInfo && targetKey &&
+      this.db.connectionSettings(viewer.subject_hash).route === 'hub');
     lease.paths = Boolean(host.conn.paths && viewerKeyInfo && targetKey && !hubOnly);
     lease.latency = lease.paths && host.conn.latency;
-    lease.renewable = Boolean(requestRenewal && paired && host.conn.leaseRenewal && viewerKeyInfo && targetKey);
+    lease.renewable = Boolean(!preview && requestRenewal && paired && host.conn.leaseRenewal && viewerKeyInfo && targetKey);
     if (lease.renewable) lease.viewerFingerprint = viewerKeyInfo.fingerprint;
     if (paired && !host.conn.send({ type: 'paired_lease', ...(proof && { route_challenge: true }), lease_id: lease.id, viewer_id: viewer.device_id,
+      ...(preview && { preview: true }),
       ...(lease.paths && { paths: true }),
       ...(lease.latency && { latency: true }),
       ...(lease.renewable && { renewable: true }),
@@ -501,6 +541,7 @@ export class WebRelay {
       throw new HttpError(503, 'host_closed');
     }
     const reply = { ...(paired && { paired: true }), lease_id: lease.id, fingerprint: host.fingerprint, expires_at: lease.expiresAt, ...(host.conn.mux && { mux: true }) };
+    if (preview) Object.assign(reply, { preview: true, authority, grant_hash: grantHash });
     if (lease.renewable) reply.renewable = true;
     if (viewerKeyInfo && targetKey) {
       reply.account_fingerprint = targetKey.fingerprint;
@@ -693,6 +734,10 @@ export class WebRelay {
       this.#closeLease(lease, 'host_closed');
       return false;
     }
+    if (lease.preview && this.db.findPeer(lease.viewer.device_id, identity.device_id)?.status !== 'online') {
+      this.#closeLease(lease, 'peer_unavailable');
+      return false;
+    }
     if (lease.viewer.portal && this.db.findGoogleSubject(identity.device_id) !== lease.viewer.subject_hash) {
       lease.host.conn.close(1008, 'google_binding_required');
       return false;
@@ -716,10 +761,11 @@ export class WebRelay {
 
   #startStream(conn, lease) {
     const host = lease.host;
+    if (lease.preview && !conn.mux) return conn.close(1008, 'mux_required');
     if (conn.mux) {
       // A switched-away carrier can still be draining a long-lived WebSocket.
       // Count pending joins as well as connected streams against each limit.
-      const limit = !conn.probe && lease.latency ? 2 : 1;
+      const limit = !lease.preview && !conn.probe && lease.latency ? 2 : 1;
       const matching = [...lease.streams].filter(({ viewer }) =>
         viewer.mux && Boolean(viewer.probe) === Boolean(conn.probe));
       if (!host.conn.mux || (conn.probe && !lease.paths) || matching.length >= limit) {
@@ -833,7 +879,7 @@ export class WebRelay {
     lease.closed = true;
     lease.renewal?.finish(false);
     lease.finishProof?.(null);
-    this.#log('lease.close', lease.host, lease, reason);
+    this.#log(lease.preview ? 'preview.close' : 'lease.close', lease.host, lease, reason);
     if (lease.host.conn.paired && !lease.viewer.portal && !lease.host.conn.closed) {
       if (!lease.host.conn.send({ type: 'paired_close', lease_id: lease.id })) lease.host.conn.close(1008, 'backpressure');
     }
